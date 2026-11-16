@@ -1,0 +1,2128 @@
+/* =========================================================================
+   IVR add-on for Drawflow.
+
+     const editor = new Drawflow(el); editor.start();
+     const ivr = DrawflowIVR.init(editor, {palette, nameInput, onSave});
+     ivr.importIvr(payload);
+
+   One editor per page: node HTML calls back through DrawflowIVR.h.
+   ========================================================================= */
+(function(global){
+// Listeners that need the editor; registered by init().
+const binds=[];
+function onInit(fn){binds.push(fn);}
+
+/* =========================================================================
+   CONSTANTS
+   ========================================================================= */
+const POOL = ['1','2','3','4','5','6','7','8','9','0','*','#'];
+const MAX_KEYS = 12, MAX_LEVELS = 5, MAX_MSG = 1000, MAX_NAME = 100;
+// Node labels truncate past this, with the full text in a tooltip.
+const MAX_LABEL = 30;
+// Two different strings in the product: the menu row shows the first, while
+// the handler dialog re-fills the second whenever the name is left empty.
+const HANDLER_DEFAULT_NAME = 'Default Action Handler';
+const HANDLER_PREFILL_NAME = 'Default Call Handler';
+// Stand-in for frmRegex.multiLan — replace with the shared pattern from
+// mixins/utils/validator.js before this leaves POC status.
+const RX_MULTILAN = /[^\p{L}\p{M}0-9.\-\\_\s+@#*'"!:,?()&\/%]/u;
+const RX_AUDIONAME = /^[A-Za-z0-9\-_.*'#+ ]{1,1000}$/;
+// The number this IVR is attached to. Drives the "no Indian destination" rule.
+let NUMBER_COUNTRY = 'US';
+
+const AUDIO_LIB = [
+  {id:'aud_001', name:'welcome_greeting.mp3'},
+  {id:'aud_002', name:'sales_menu.mp3'},
+  {id:'aud_003', name:'support_menu.mp3'},
+  {id:'aud_004', name:'after_hours.mp3'},
+  {id:'aud_005', name:'voicemail_prompt.mp3'},
+  {id:'aud_006', name:'goodbye.mp3'}
+];
+const LANGS = ['en-US','en-GB','en-AU','en-IN','es-ES','es-MX','fr-FR','de-DE','it-IT','pt-BR','nl-NL','sv-SE','da-DK','pl-PL','ja-JP','ko-KR','zh-CN'];
+const VOICES = [{v:'2',n:'Female'},{v:'1',n:'Male'}];
+const AGENTS = [
+  {id:'ag_01', name:'Alex Morgan', type:'agent'},
+  {id:'ag_02', name:'Priya Nair', type:'agent'},
+  {id:'ag_03', name:'Sam Okafor', type:'agent'},
+  {id:'gr_01', name:'Sales Queue', type:'group'},
+  {id:'gr_02', name:'Support Queue', type:'group'}
+];
+const TRUNKS = [{id:'tr_01',name:'Primary trunk'},{id:'tr_02',name:'Backup trunk'}];
+
+// A Play IVR key wires straight to the next menu. An optional Message node
+// from the palette can still sit in front of a menu. Agent, queue, extension and SIP trunk still carry a welcome on the
+// node itself. Their Not answered port is left unwired; the user connects
+// it to a handler action from the palette.
+const HAS_WELCOME = ['agent','queue','extension','siptrunk'];
+const HAS_HANDLER = ['agent','queue','extension','siptrunk'];
+// First hop off Not answered. A nested agent/queue may only go to voicemail
+// or hangup — the same fallback the product offers after a sub-agent.
+const NA_FIRST = ['voicemail','hangup','agent','queue','forward','siptrunk'];
+const NA_NESTED = ['voicemail','hangup'];
+const NA_ENDS = ['voicemail','hangup'];
+
+function newMsg(text){return{mode:'text',text:text||'',file:'',lang:'en-US',voice:'2'}}
+function newHandler(){return{name:HANDLER_DEFAULT_NAME,action:'voicemail',msg:newMsg('Please leave a message after the tone.'),fwd:'',subId:'',subFallback:'voicemail',trunkId:''}}
+
+// IVR-level settings: what the caller hears on a wrong key or on no key at
+// all, plus the handler that answers both. In the product these live in the
+// Incoming IVR section of the number configuration page, not in this editor.
+const ivrCfg = {
+  invalid: newMsg('Sorry, that is not a valid option.'),
+  noinput: newMsg('Sorry, I did not get your selection.'),
+  handler: newHandler()
+};
+
+// Incoming call is always on the canvas and cannot be deleted.
+const FIXED = ['entry'];
+const DEFAULT_GREETING = 'Thank you for calling Acme Corp. Please listen to the following options.';
+const PHONE_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.6a1 1 0 0 1-.25 1z"/></svg>';
+
+/* =========================================================================
+   EDITOR SETUP
+   ========================================================================= */
+let cv = null, editor = null, uiRoot = null, nameInput = null, ivrNameVal = '', saveHook = null;
+const store = {};
+const FIX = {}; // ids of the nodes that always exist
+
+const META = {
+  dtmf:      {cls:'menu dtmf',     i:1,o:0,badge:'#',      color:'var(--zv-blue)',title:'DTMF Menu',        action:'ivr'},
+  message:   {cls:'pass message',  i:1,o:1,badge:'&#9834;',color:'var(--zv-gray-dark)',title:'Message',          action:'message',         sub:'Played before the next action'},
+  agent:     {cls:'leaf agent',    i:1,o:1,badge:'&#8594;',color:'var(--zv-teal)',title:'Agent',            action:'agent',           sub:'Agent routing'},
+  queue:     {cls:'leaf queue',    i:1,o:1,badge:'&#8594;',color:'var(--zv-teal)',title:'Queue',            action:'agent',           sub:'Queue routing'},
+  extension: {cls:'leaf extension',i:1,o:1,badge:'#',      color:'var(--zv-teal)',title:'Extension',        action:'extension',       sub:'Dial by extension'},
+  forward:   {cls:'leaf forward',  i:1,o:0,badge:'&#8594;',color:'var(--zv-teal)',title:'Forward Number',   action:'forwardnumber',   sub:'External number'},
+  siptrunk:  {cls:'leaf siptrunk', i:1,o:1,badge:'&#8644;',color:'var(--zv-teal)',title:'Elastic SIP Trunk',action:'elasticsiptrunk', sub:'Elastic SIP'},
+  voicemail: {cls:'leaf voicemail',i:1,o:0,badge:'&#9993;',color:'var(--zv-orange)',title:'Voicemail',        action:'voicemail',       sub:'Leave a message'},
+  hangup:    {cls:'leaf hangup',   i:1,o:0,badge:'&#9742;',color:'var(--zv-orange)',title:'Hangup',           action:'hangup',          sub:'End the call'},
+  gotoprev:  {cls:'nav gotoprev',  i:1,o:0,badge:'&#8617;',color:'var(--zv-yellow)',title:'Go to Previous',   action:'gotoprev',        sub:'Previous menu'},
+  gotomain:  {cls:'nav gotomain',  i:1,o:0,badge:'&#8617;',color:'var(--zv-yellow)',title:'Go to Main',       action:'gotomain',        sub:'Root menu'},
+  repeat:    {cls:'nav repeat',    i:1,o:0,badge:'&#8635;',color:'var(--zv-yellow)',title:'Repeat Menu',      action:'repeatcurrentmenu',sub:'Replays this menu'},
+  handler:   {cls:'leaf handler',  i:1,o:0,badge:'&#8618;',color:'var(--zv-orange)',title:'Call action handler'},
+  entry:     {cls:'start entry',   i:0,o:1,badge:PHONE_SVG,color:'var(--zv-secondary)',title:'Incoming call',    tag:'entry'},
+  invalid:   {cls:'fixmsg invalid',i:1,o:0,badge:'&#10005;',color:'var(--zv-orange)',title:'Invalid Selection',tag:'wrong key'},
+  noinput:   {cls:'fixmsg noinput',i:1,o:0,badge:'&#8943;',color:'var(--zv-orange)',title:'No Selection',     tag:'no key'}
+};
+// Action list on a key, in the product's order. Enable/disable is decided by
+// actionOff(): Go to Prev / Go to Main stay off on the root, Play IVR stays
+// off at the depth cap, and each nav action can be used only once per menu.
+const ACTIONS = [
+  {type:'dtmf',      label:'Play IVR'},
+  {type:'agent',     label:'Call an Agent'},
+  {type:'queue',     label:'Call a Queue'},
+  {type:'forward',   label:'Forward To'},
+  {type:'extension', label:'Call an Extension'},
+  {type:'repeat',    label:'Repeat Current Menu'},
+  {type:'siptrunk',  label:'External SIP URI'},
+  {type:'hangup',    label:'Hangup'},
+  {type:'gotoprev',  label:'Go to Prev'},
+  {type:'gotomain',  label:'Go to Main Menu'}
+];
+const NAV_ONCE = ['repeat','gotoprev','gotomain'];
+
+function blankStore(type){
+  if(type==='entry')return{name:'Incoming call',wel:newMsg(DEFAULT_GREETING)};
+  if(type==='invalid'||type==='noinput')return{name:META[type].title,ref:type};
+  if(type==='handler')return{owner:null};
+  const s = {name:META[type].title, wel:newMsg('')};
+  if(type==='dtmf'){s.menuMode='text';s.menuFile='';s.keyData=[];}
+  if(type==='agent'){s.agentId='';}
+  if(type==='queue'){s.queueId='';}
+  if(type==='extension'){s.digits=3;}
+  if(type==='forward'){s.fwd='';}
+  if(type==='siptrunk'){s.trunkId='';}
+  if(type==='voicemail')s.msg=newMsg('Please leave a message after the tone.');
+  if(type==='hangup')s.msg=newMsg('');
+  return s;
+}
+
+/* =========================================================================
+   GRAPH HELPERS
+   ========================================================================= */
+function graph(){return editor.drawflow.drawflow.Home.data}
+function typeOf(id){return graph()[id]?.name}
+function parentOf(id){return graph()[id]?.inputs?.input_1?.connections?.[0]?.node ?? null}
+function targetOf(id,idx){return graph()[id]?.outputs?.['output_'+(idx+1)]?.connections?.[0]?.node ?? null}
+function childrenOf(id){
+  const n=graph()[id];if(!n)return[];
+  const out=[];Object.keys(n.outputs||{}).forEach(oc=>n.outputs[oc].connections.forEach(c=>out.push(c.node)));
+  return out;
+}
+// Level 1 is the root menu. Mirrors the spec's index length: root index is "0"
+// and every nested Play IVR appends its key, so level N has an N-character index.
+function levelOf(id){
+  let lvl=1,cur=parentOf(id),guard=0;
+  while(cur&&guard++<50){if(typeOf(cur)==='dtmf')lvl++;cur=parentOf(cur);}
+  return lvl;
+}
+// The main menu is whatever Incoming call leads to, stepping over a Message
+// node. If Incoming call is unwired, the first parentless DTMF is used.
+function rootMenu(){
+  let t=FIX.entry?targetOf(FIX.entry,0):null;
+  while(t&&typeOf(t)==='message')t=targetOf(t,0);
+  if(t&&typeOf(t)==='dtmf')return t;
+  return Object.keys(graph()).find(id=>typeOf(id)==='dtmf'&&!menuParent(id))||null;
+}
+// The nearest DTMF menu above a node, stepping over Message and Incoming call.
+function menuParent(id){
+  let cur=parentOf(id),guard=0;
+  while(cur&&typeOf(cur)!=='dtmf'&&guard++<10)cur=parentOf(cur);
+  return cur||null;
+}
+// What the key's action dropdown should show. A Message node in front of the
+// next menu is still Play IVR.
+function wiredAction(nodeId){
+  if(!nodeId)return '';
+  if(typeOf(nodeId)==='message'){
+    const next=targetOf(nodeId,0);
+    return next?wiredAction(next):'';
+  }
+  return typeOf(nodeId);
+}
+function usedKeys(id){return(store[id]?.keyData||[]).map(d=>d.key)}
+function nextKey(id){return POOL.find(k=>!usedKeys(id).includes(k))}
+function menuHasAction(menuId,type,exceptIdx){
+  const kd=store[menuId]?.keyData||[];
+  return kd.some((_,i)=>i!==exceptIdx&&wiredAction(targetOf(menuId,i))===type);
+}
+// Same rules the product uses on the key action dropdown.
+function actionOff(type,menuId,keyIdx){
+  if(wiredAction(targetOf(menuId,keyIdx))===type)return false;
+  if(type==='dtmf'&&levelOf(menuId)+1>MAX_LEVELS)return true;
+  if((type==='gotoprev'||type==='gotomain')&&!menuParent(menuId))return true;
+  if(NAV_ONCE.includes(type)&&menuHasAction(menuId,type,keyIdx))return true;
+  return false;
+}
+function actionOffReason(type,menuId,keyIdx){
+  if(type==='dtmf'&&levelOf(menuId)+1>MAX_LEVELS)
+    return `You can't add more than ${MAX_LEVELS} levels.`;
+  if((type==='gotoprev'||type==='gotomain')&&!menuParent(menuId))
+    return 'Go to previous and Go to main are not available on the main menu.';
+  if(NAV_ONCE.includes(type)&&menuHasAction(menuId,type,keyIdx)){
+    const label=ACTIONS.find(a=>a.type===type)?.label||type;
+    return label+' is already used on this menu.';
+  }
+  return 'This action is not available here.';
+}
+
+/* =========================================================================
+   NODES
+   ========================================================================= */
+function nodeHtml(type){
+  const m=META[type];
+  if(type==='dtmf') return `<div class="nd menu"><div class="hd"><span class="ic" style="color:${m.color}">${m.badge}</span><b class="tt">${m.title}</b><span class="lv"></span><button type="button" class="mtg" onclick="DrawflowIVR.h.toggleBranch(event)"></button><button class="kebab" onclick="DrawflowIVR.h.showKebab(event)">&#8942;</button></div><div class="rows"></div><div class="ft" onclick="DrawflowIVR.h.ftAddKey(event)">+ add key</div><div class="fbfoot"><div class="fl">If the caller</div><div class="row" onclick="DrawflowIVR.h.openFixFromMenu(event,'invalid')">presses a wrong key</div><div class="row" onclick="DrawflowIVR.h.openFixFromMenu(event,'noinput')">presses nothing</div></div></div>`;
+  if(type==='entry'){
+    return `<div class="nd card"><div class="hd"><span class="eic" style="color:${m.color};background:var(--zv-blue-lighter)">${m.badge}</span><b class="tt">${m.title}</b><span class="etag">${m.tag}</span></div><div class="prev"></div></div>`;
+  }
+  if(type==='invalid'||type==='noinput'){
+    return `<div class="nd card"><div class="hd"><span class="eic" style="color:${m.color};background:var(--zv-orange-light)">${m.badge}</span><b class="tt">${m.title}</b><span class="etag">${m.tag}</span></div><div class="prev"></div></div>`;
+  }
+  if(type==='handler')
+    return `<div class="nd leaf"><div class="hd"><span class="ic" style="color:${m.color}">${m.badge}</span><b class="tt">${HANDLER_DEFAULT_NAME}</b><button class="kebab" onclick="DrawflowIVR.h.showKebab(event)">&#8942;</button></div><div class="sub"></div></div>`;
+  const w=type==='message'?'message':['gotoprev','gotomain','repeat'].includes(type)?'nav':'leaf';
+  const na=HAS_HANDLER.includes(type)?`<div class="na">Not answered</div>`:'';
+  return `<div class="nd ${w}"><div class="hd"><span class="ic" style="color:${m.color}">${m.badge}</span><b class="tt">${m.title}</b><button class="kebab" onclick="DrawflowIVR.h.showKebab(event)">&#8942;</button></div><div class="sub">${m.sub||''}</div>${na}</div>`;
+}
+function isNaSource(id){return HAS_HANDLER.includes(typeOf(id));}
+function isHandlerTarget(id){const p=parentOf(id);return !!(p&&isNaSource(p));}
+function allowedNa(src){
+  if(isHandlerTarget(src))
+    return ['agent','queue','siptrunk'].includes(typeOf(src))?NA_NESTED:[];
+  if(typeOf(src)==='extension')return ['voicemail','hangup','forward','siptrunk'];
+  return NA_FIRST;
+}
+function naReject(src,dst){
+  const allowed=allowedNa(src),dt=typeOf(dst);
+  if(!allowed.length)
+    return 'This node is already the not-answered action. Only Voicemail or Hangup can follow an agent.';
+  if(!allowed.includes(dt)){
+    if(isHandlerTarget(src))
+      return 'After a not-answered action, only Voicemail or Hangup can be added.';
+    if(typeOf(src)==='extension')
+      return 'An extension Not answered path can go to Voicemail, Hangup, Forward Number, or SIP Trunk.';
+    return 'Connect Not answered to Voicemail, Hangup, Agent, Queue, Forward Number, or SIP Trunk.';
+  }
+  return null;
+}
+let wiringInternally=false;
+function wireInternal(a,b,oc,ic){
+  wiringInternally=true;
+  try{editor.addConnection(a,b,oc,ic);}finally{wiringInternally=false;}
+}
+function addNode(type,x,y){
+  const m=META[type],isMenu=type==='dtmf';
+  const id=editor.addNode(type,m.i,isMenu?0:m.o,x,y,m.cls,{actionType:type},nodeHtml(type));
+  store[id]=blankStore(type);
+  if(isMenu){renderRows(id);attachMenuFixes(id);tryAddKey(id,'1');placeMenuFixes(id);}
+  if(type==='entry'||type==='invalid'||type==='noinput')renderCard(id);
+  if(type==='voicemail'||type==='hangup'||type==='message'||HAS_WELCOME.includes(type))renderPrompt(id);
+  if(HAS_HANDLER.includes(type))renderNa(id);
+  return id;
+}
+// `owner` is the routing node, or '__ivr' for the invalid / no-key fallback.
+function addHandlerNode(owner,x,y){
+  const m=META.handler;
+  const hid=editor.addNode('handler',1,0,x,y,m.cls,{actionType:'handler'},nodeHtml('handler'));
+  store[hid]={owner};
+  if(owner!=='__ivr')wireInternal(owner,hid,'output_1','input_1');
+  renderHandlerNode(hid);markFallbackWires();
+  return hid;
+}
+function renderRows(id){
+  const wrap=document.querySelector('#node-'+id+' .rows');if(!wrap)return;
+  const kd=store[id].keyData;
+  wrap.innerHTML=kd.map((d,i)=>{
+    const wired=!!targetOf(id,i);
+    const l=d.name||('Key '+d.key);
+    const cut=l.length>MAX_LABEL;const s=cut?l.slice(0,MAX_LABEL)+'…':l;
+    const tip=wired?` title="${escapeHtml(l)}"`:'';
+    const col=wired&&isCollapsed(id,i);
+    const chev=wired?`<button type="button" class="ktg${col?' on':''}" aria-expanded="${!col}" aria-label="${col?'Expand':'Collapse'} key ${escapeHtml(d.key)} branch" title="${col?'Show '+subtreeIds(targetOf(id,i)).length+' hidden node(s) under':'Hide the nodes under'} key ${escapeHtml(d.key)}" onclick="DrawflowIVR.h.toggleBranch(event,${id},${i})">${foldIcon(col)}</button>`:'';
+    return`<div class="row${wired?'':' nowire'}"${tip}><span class="kk">${d.key}</span><span class="kl"${tip}>${wired?escapeHtml(s):'no action'}</span>${chev}</div>`;
+  }).join('');
+  const lv=document.querySelector('#node-'+id+' .lv');if(lv)lv.textContent='L'+levelOf(id);
+  updateMenuToggle(id);
+  positionPorts(id);editor.updateConnectionNodes('node-'+id);
+}
+function refreshAllRows(){
+  Object.keys(graph()).forEach(id=>{
+    if(typeOf(id)==='dtmf')renderRows(id);
+    if(isNaSource(id))renderNa(id);
+  });
+  refreshPalette();
+  applyCollapse();
+}
+function renderNa(id){
+  const el=document.querySelector('#node-'+id+' .na');if(!el)return;
+  const wired=!!targetOf(id,0);
+  el.classList.toggle('nowire',!wired);
+  el.textContent=wired?'Not answered':'Not answered — connect';
+}
+// The palette follows the key action dropdown. Go to Previous and Go to Main
+// can't be used on the main menu, so they stay disabled until a nested menu
+// exists. Repeat is allowed on every menu, including the root.
+function refreshPalette(){
+  const nested=Object.keys(graph()).some(id=>typeOf(id)==='dtmf'&&menuParent(id));
+  ['gotoprev','gotomain'].forEach(t=>{
+    const el=document.querySelector(`.palette .drag[data-node="${t}"]`);if(!el)return;
+    el.classList.toggle('off',!nested);
+    el.title=nested?'':'Needs a nested menu. Not available on the main menu.';
+  });
+}
+function outCount(id){return Object.keys(graph()[id]?.outputs||{}).length;}
+function isFixPort(menuId,oc){
+  const i=parseInt(String(oc).split('_')[1],10);
+  return typeOf(menuId)==='dtmf'&&i>(store[menuId]?.keyData||[]).length;
+}
+function stripFixPorts(id){
+  const keys=(store[id]?.keyData||[]).length;
+  while(outCount(id)>keys){
+    const oc='output_'+outCount(id);
+    const conns=[...(graph()[id].outputs[oc]?.connections||[])];
+    conns.forEach(c=>{
+      wiringInternally=true;
+      try{editor.removeSingleConnection(id,c.node,oc,c.output);}finally{wiringInternally=false;}
+    });
+    editor.removeNodeOutput(id,oc);
+  }
+}
+function addFixPorts(id){
+  const s=store[id];
+  editor.addNodeOutput(id);editor.addNodeOutput(id);
+  const k=s.keyData.length;
+  wiringInternally=true;
+  try{
+    if(s.invalidId&&graph()[s.invalidId])editor.addConnection(id,s.invalidId,'output_'+(k+1),'input_1');
+    if(s.noinputId&&graph()[s.noinputId])editor.addConnection(id,s.noinputId,'output_'+(k+2),'input_1');
+  }finally{wiringInternally=false;}
+}
+// Every DTMF menu carries Invalid Selection and No Selection as child nodes.
+function attachMenuFixes(id){
+  const n=graph()[id],s=store[id];if(!n||!s)return;
+  const x=n.pos_x+280,y=n.pos_y+120;
+  if(!s.invalidId||!graph()[s.invalidId]){
+    s.invalidId=addNode('invalid',x,y);
+    store[s.invalidId].owner=id;
+  }
+  if(!s.noinputId||!graph()[s.noinputId]){
+    s.noinputId=addNode('noinput',x,y+100);
+    store[s.noinputId].owner=id;
+  }
+  stripFixPorts(id);addFixPorts(id);renderRows(id);
+  renderCard(s.invalidId);renderCard(s.noinputId);markFallbackWires();
+}
+function msgPreview(m){
+  if(m.mode==='audio')return m.file?'Audio: '+(AUDIO_LIB.find(a=>a.id===m.file)?.name||m.file):'No audio selected';
+  return m.text||'No message';
+}
+function welPreview(m){
+  if(!m)return '';
+  if(m.mode==='audio')return m.file?(AUDIO_LIB.find(a=>a.id===m.file)?.name||m.file):'';
+  return (m.text||'').trim();
+}
+function renderPrompt(id){
+  const el=document.querySelector('#node-'+id+' .sub');
+  if(!el||!store[id])return;
+  const t=typeOf(id);
+  if(HAS_WELCOME.includes(t)||t==='message'){
+    const preview=welPreview(store[id].wel);
+    if(preview){
+      el.textContent=preview;
+      el.title=preview;
+      el.classList.add('has-wel');
+    }else{
+      el.textContent=META[t].sub||'';
+      el.removeAttribute('title');
+      el.classList.remove('has-wel');
+    }
+  }else{
+    const m=store[id].msg;if(!m)return;
+    const txt=msgPreview(m);
+    el.textContent=txt;el.title=txt;
+  }
+  if(isNaSource(id)){positionPorts(id);editor.updateConnectionNodes('node-'+id);}
+}
+function cardMsg(id){return typeOf(id)==='entry'?store[id].wel:ivrCfg[store[id].ref];}
+function renderCard(id){
+  const el=document.querySelector('#node-'+id+' .prev');
+  if(el){
+    const t=msgPreview(cardMsg(id));
+    el.textContent=t;
+    el.title=t;
+  }
+}
+function handlerOfNode(hid){const o=store[hid]?.owner;return o==='__ivr'?ivrCfg.handler:store[o]?.handler;}
+function handlerSummary(h){
+  if(h.action==='subagent')return 'Sub-agent, then '+(h.subFallback==='hangup'?'hangup':'voicemail');
+  return {voicemail:'Voicemail',forward:'Forward To',hangup:'Hangup',siptrunk:'Elastic SIP Trunk'}[h.action]||h.action;
+}
+function renderHandlerNode(hid){
+  const h=handlerOfNode(hid),el=document.getElementById('node-'+hid);if(!h||!el)return;
+  el.querySelector('.tt').textContent=h.name||HANDLER_PREFILL_NAME;
+  el.querySelector('.sub').textContent=handlerSummary(h);
+}
+// Wires into a handler are drawn dashed: they are the not-answered path.
+function markFallbackWires(){
+  cv.querySelectorAll('.connection').forEach(c=>{
+    const inCls=[...c.classList].find(x=>x.startsWith('node_in_node-'));
+    const outCls=[...c.classList].find(x=>x.startsWith('node_out_node-'));
+    const inId=inCls?inCls.replace('node_in_node-',''):null;
+    const outId=outCls?outCls.replace('node_out_node-',''):null;
+    const fb=!!inId&&(typeOf(inId)==='handler'||typeOf(inId)==='invalid'||typeOf(inId)==='noinput'||isNaSource(outId));
+    c.classList.toggle('fallback',fb);
+  });
+}
+function yInNode(el,node){
+  let y=0,n=el;
+  while(n&&n!==node){y+=n.offsetTop;n=n.offsetParent;}
+  return y;
+}
+function positionPorts(id){
+  const node=document.getElementById('node-'+id);if(!node)return;
+  const outs=[...node.querySelectorAll('.outputs .output')];
+  const rows=[...node.querySelectorAll('.rows .row')];
+  const frows=[...node.querySelectorAll('.fbfoot .row')];
+  const ph=13;
+  outs.forEach((o,i)=>{
+    o.classList.toggle('fbport',i>=rows.length);
+    const target=i<rows.length?rows[i]:frows[i-rows.length];
+    if(!target)return;
+    o.style.top=(yInNode(target,node)+target.offsetHeight/2-ph/2)+'px';
+  });
+  const inp=node.querySelector('.inputs .input');
+  const hd=node.querySelector('.hd');
+  if(inp&&hd)inp.style.top=(yInNode(hd,node)+hd.offsetHeight/2-ph/2)+'px';
+  const na=node.querySelector('.na');
+  const naOut=node.querySelector('.outputs .output');
+  if(na&&naOut)naOut.style.top=(yInNode(na,node)+na.offsetHeight/2-ph/2)+'px';
+}
+function placeMenuFixes(id){
+  const n=graph()[id],s=store[id];if(!n||!s)return;
+  const el=document.getElementById('node-'+id);
+  const h=el?el.offsetHeight:160;
+  const x=n.pos_x+280,y=n.pos_y+Math.max(h-20,80);
+  if(s.invalidId)setPos(s.invalidId,x,y);
+  if(s.noinputId)setPos(s.noinputId,x,y+100);
+}
+function openFixFromMenu(e,kind){
+  e.stopPropagation();
+  const nodeEl=e.target.closest('.drawflow-node');if(!nodeEl)return;
+  const id=nodeEl.id.replace('node-','');
+  const sid=kind==='invalid'?store[id]?.invalidId:store[id]?.noinputId;
+  if(sid)openInsp(sid);
+}
+
+/* ---- keys -------------------------------------------------------------- */
+// One gate for both add-key paths: the node footer and the inspector button.
+function canAddKey(id){
+  const s=store[id];if(!s)return false;
+  if(levelOf(id)>MAX_LEVELS){toast(`You can't add more than ${MAX_LEVELS} levels.`,'err');return false;}
+  if(s.keyData.length>=MAX_KEYS){toast("You can't add new. All keys are assigned.",'err');return false;}
+  if(!nextKey(id)){toast("You can't add new. All keys are assigned.",'err');return false;}
+  return true;
+}
+function addKey(id,key,name){
+  const s=store[id];if(!s)return false;
+  if(!key)return false;
+  const exist=s.keyData.findIndex(d=>d.key===key);
+  if(exist>=0){
+    if(!s.keyData[exist].name&&!targetOf(id,exist)){s.keyData[exist].name=name||'';renderRows(id);return true;}
+    toast('Key already used','err');return false;
+  }
+  stripFixPorts(id);
+  s.keyData.push({key,name:name||'',lang:'en-US',voice:'2'});
+  editor.addNodeOutput(id);addFixPorts(id);renderRows(id);
+  return true;
+}
+function tryAddKey(id,key){
+  if(!canAddKey(id))return false;
+  return addKey(id,key||nextKey(id));
+}
+// Deleting a key deletes the branch hanging off it, per spec.
+function removeKey(id,idx){
+  const s=store[id];const d=s?.keyData?.[idx];if(!d)return;
+  const t=targetOf(id,idx);
+  stripFixPorts(id);
+  setCollapsed(id,idx,false);
+  s.keyData.splice(idx,1);
+  editor.removeNodeOutput(id,'output_'+(idx+1));
+  if(t)deleteBranch(t);
+  addFixPorts(id);renderRows(id);
+}
+function deleteBranch(id){
+  childrenOf(id).forEach(deleteBranch);
+  if(curInspId==id)closeInsp();
+  editor.removeNodeId('node-'+id);
+  delete store[id];
+}
+// Picking an action builds the destination node and wires this key to it.
+// Changing the action deletes the old branch, matching the product: children
+// of the previous action are not kept.
+function setKeyAction(menuId,idx,type){
+  const cur=targetOf(menuId,idx);
+  if(!type){
+    if(cur)deleteBranch(cur);
+    rebaseDraft(menuId);renderRows(menuId);openInsp(menuId);return;
+  }
+  if(!META[type]){openInsp(menuId);return;}
+  if(cur&&wiredAction(cur)===type)return;
+  if(actionOff(type,menuId,idx)){
+    toast(actionOffReason(type,menuId,idx),'err');openInsp(menuId);return;
+  }
+  if(cur)deleteBranch(cur);
+  setCollapsed(menuId,idx,false);
+  const src=graph()[menuId];
+  const nid=addNode(type,src.pos_x+280,src.pos_y+idx*130);
+  editor.addConnection(menuId,nid,'output_'+(idx+1),'input_1');
+  rebaseDraft(menuId);renderRows(menuId);openInsp(menuId);
+}
+function setKeyDigit(id,idx,key){
+  const s=store[id],d=s.keyData[idx];if(!d)return;
+  if(key===d.key)return;
+  if(usedKeys(id).includes(key)){toast('Key already used','err');openInsp(id);return;}
+  const was=isCollapsed(id,idx);setCollapsed(id,idx,false);
+  d.key=key;if(was)setCollapsed(id,idx,true);
+  renderRows(id);openInsp(id);
+}
+function setKeyField(id,idx,field,val){
+  const d=store[id]?.keyData?.[idx];if(!d)return;
+  d[field]=val;if(field==='name')renderRows(id);
+}
+function ftAddKey(e){
+  e.stopPropagation();
+  const nodeEl=e.target.closest('.drawflow-node');if(!nodeEl)return;
+  const id=nodeEl.id.replace('node-','');
+  if(tryAddKey(id)){inspKeyIdx=store[id].keyData.length-1;rebaseDraft(id);if(curInspId==id)openInsp(id);}
+}
+function addKeyFromInsp(id){
+  const sel=document.getElementById('ivr-newKeySel');if(!sel||!sel.value)return;
+  if(tryAddKey(id,sel.value)){inspKeyIdx=store[id].keyData.length-1;rebaseDraft(id);openInsp(id);}
+}
+
+/* =========================================================================
+   CANVAS INTERACTIONS
+   ========================================================================= */
+/* click a node to edit it, click bare canvas to close — decided on mouseup so
+   dragging a node or panning the canvas is not mistaken for a click */
+let downPt=null;
+onInit(()=>cv.addEventListener('mousedown',e=>{
+  if(e.target.closest('.insp')||e.target.closest('.kpop')){downPt=null;return;}
+  downPt={x:e.clientX,y:e.clientY,target:e.target};
+}));
+onInit(()=>document.addEventListener('mouseup',e=>{
+  const d=downPt;downPt=null;if(!d)return;
+  if(Math.abs(e.clientX-d.x)>4||Math.abs(e.clientY-d.y)>4)return;
+  const t=d.target;
+  if(t.closest('.kebab')||t.closest('.mtg')||t.closest('.ktg')||t.closest('.ft')||t.closest('.fbfoot')||t.closest('.helpbtn')||t.closest('.helppop')||t.classList.contains('input')||t.classList.contains('output'))return;
+  const nodeEl=t.closest('.drawflow-node');
+  if(nodeEl){
+    if(t.closest('.sub')||t.closest('.prev'))inspFocusWel=true;
+    openInsp(nodeEl.id.replace('node-',''));
+  }
+  else requestClose();
+}));
+function drag(e){
+  const item=e.target.closest('.drag');
+  if(!item||item.classList.contains('off')){e.preventDefault();return;}
+  e.dataTransfer.setData('node',item.getAttribute('data-node'));
+}
+function allowDrop(e){e.preventDefault();}
+function drop(e){
+  e.preventDefault();
+  if(!resolveDraft())return;
+  closeInsp();
+  const type=e.dataTransfer.getData('node');if(!type||!META[type])return;
+  const z=editor.zoom,r=editor.precanvas.getBoundingClientRect();
+  const id=addNode(type,(e.clientX-r.x)/z,(e.clientY-r.y)/z);
+  autoWireRoot(id,false);
+}
+// The first menu added goes straight under Incoming call.
+function autoWireRoot(id,place){
+  if(typeOf(id)!=='dtmf'||parentOf(id))return;
+  if(FIX.entry&&targetOf(FIX.entry,0))return;
+  if(place){const e=graph()[FIX.entry];setPos(id,e.pos_x+320,e.pos_y);}
+  editor.addConnection(FIX.entry,id,'output_1','input_1');
+}
+/* click a palette item: drop it in view and open its editor right away */
+const INSP_W=380;let spawnSeq=0;
+function paletteClick(e){
+  const item=e.target.closest('.drag');if(!item)return;
+  if(item.classList.contains('off')){toast(item.title||'Not available here.','err');return;}
+  const type=item.getAttribute('data-node');if(!type||!META[type])return;
+  if(!resolveDraft())return;
+  const p=spawnPoint();
+  const id=addNode(type,p.x,p.y);
+  autoWireRoot(id,true);
+  openInsp(id);
+  document.getElementById('ivr-fName')?.focus();
+}
+// first free slot inside the visible canvas, left of the inspector
+function spawnPoint(){
+  const W=212,H=110,GAP=24;
+  const z=editor.zoom,r=editor.precanvas.getBoundingClientRect(),c=cv.getBoundingClientRect();
+  const vx=(c.left-r.x)/z,vy=(c.top-r.y)/z,vw=(c.width-INSP_W)/z,vh=c.height/z;
+  const data=graph();
+  const boxes=Object.keys(data).map(id=>{const el=document.getElementById('node-'+id);return{x:data[id].pos_x,y:data[id].pos_y,w:el?el.offsetWidth:W,h:el?el.offsetHeight:H};});
+  const free=(x,y)=>!boxes.some(b=>x<b.x+b.w+GAP&&x+W+GAP>b.x&&y<b.y+b.h+GAP&&y+H+GAP>b.y);
+  const x0=vx+40,y0=vy+40;
+  for(let col=0;x0+col*(W+GAP)+W<vx+vw;col++)
+    for(let row=0;y0+row*(H+GAP)+H<vy+vh;row++){
+      const x=x0+col*(W+GAP),y=y0+row*(H+GAP);
+      if(free(x,y))return{x,y};
+    }
+  const n=spawnSeq++%8;return{x:x0+n*26,y:y0+n*26};
+}
+
+/* ---- connection rules -------------------------------------------------- */
+onInit(()=>editor.on('connectionCreated',info=>{
+  if(wiringInternally){markFallbackWires();return;}
+  const src=info.output_id,dst=info.input_id,st=typeOf(src),dt=typeOf(dst);
+  const drop=msg=>{editor.removeSingleConnection(info.output_id,info.input_id,info.output_class,info.input_class);toast(msg,'err');};
+  if(dt==='handler')return drop('The call action handler is attached automatically.');
+  if(isNaSource(src)){
+    const msg=naReject(src,dst);
+    if(msg)return drop(msg);
+    if(wouldLoop(src,dst))return drop('This would create a loop.');
+    if(needsRewire(info))return offerRewire(info);
+    refreshAllRows();markFallbackWires();return;
+  }
+  if(dt==='voicemail')return drop('Voicemail connects from a Not answered port.');
+  if(dt==='hangup'&&st!=='dtmf'&&st!=='message')return drop('Hangup connects from a menu key, a message, or a Not answered port.');
+  if(dt==='invalid'||dt==='noinput')return drop('Invalid and no selection are attached to the menu automatically.');
+  if(isFixPort(src,info.output_class))return drop('Invalid and no selection are attached to the menu automatically.');
+  if(wouldLoop(src,dst))return drop('This would create a loop.');
+  // five levels of menus. A Message node between them does not count.
+  if(dt==='dtmf'){
+    const next=st==='dtmf'?levelOf(src)+1:levelOf(src);
+    if(next>MAX_LEVELS)return drop(`You can't add more than ${MAX_LEVELS} levels.`);
+  }
+  // Message sits between a menu key (or Incoming call) and the next action.
+  if(dt==='message'&&st!=='dtmf'&&st!=='entry')return drop('A message connects from a menu key.');
+  // Nav actions follow the same dropdown rules: off on the root (except
+  // Repeat), and only one of each per menu.
+  if((st==='dtmf'||st==='message')&&NAV_ONCE.includes(dt)){
+    const menu=st==='dtmf'?src:(menuParent(src)||parentOf(src));
+    const idx=st==='dtmf'?parseInt(info.output_class.split('_')[1],10)-1:-1;
+    if(menu&&actionOff(dt,menu,idx))return drop(actionOffReason(dt,menu,idx));
+  }
+  // One node per port and one parent per node: ask before replacing the old wire.
+  if(needsRewire(info))return offerRewire(info);
+  if(st==='dtmf'){const ki=parseInt(info.output_class.split('_')[1],10)-1;setCollapsed(src,ki,false);}
+  // A key wired straight to the next menu stays a direct wire.
+  refreshAllRows();markFallbackWires();
+}));
+
+/* ---- re-wiring ----------------------------------------------------------
+   A port leads to one node and a node has one parent. Dropping a wire on a
+   busy port or node asks whether to move the connection instead of refusing. */
+function wouldLoop(src,dst){return String(src)===String(dst)||subtreeIds(dst).includes(String(src));}
+function wireLabel(id){return((store[id]?.name||'').trim())||META[typeOf(id)]?.title||'this node';}
+function replacedWires(info){
+  const g=graph(),src=info.output_id,dst=info.input_id,oc=info.output_class,ic=info.input_class,out=[];
+  (g[src]?.outputs?.[oc]?.connections||[]).forEach(c=>{if(String(c.node)!==String(dst))out.push({o:src,i:c.node,oc,ic:c.output});});
+  (g[dst]?.inputs?.[ic]?.connections||[]).forEach(c=>{if(!(String(c.node)===String(src)&&c.input===oc))out.push({o:c.node,i:dst,oc:c.input,ic});});
+  return out;
+}
+function portLabel(id,oc){
+  if(typeOf(id)==='dtmf'){const d=store[id].keyData[parseInt(oc.split('_')[1],10)-1];if(d)return`key ${d.key} of "${wireLabel(id)}"`;}
+  if(isNaSource(id))return`"${wireLabel(id)}" (not answered)`;
+  return`"${wireLabel(id)}"`;
+}
+function needsRewire(info){return replacedWires(info).length>0;}
+function offerRewire(info){
+  const src=info.output_id,dst=info.input_id,olds=replacedWires(info);
+  const quiet=fn=>{wiringInternally=true;try{fn();}finally{wiringInternally=false;}};
+  quiet(()=>editor.removeSingleConnection(src,dst,info.output_class,info.input_class)); // hold the new wire back
+  const lines=[`Connect ${portLabel(src,info.output_class)} to "${wireLabel(dst)}"?`,''];
+  olds.forEach(w=>lines.push(`${portLabel(w.o,w.oc)} → "${wireLabel(w.i)}" will be disconnected. The node stays on the canvas.`));
+  if(!confirm(lines.join('\n'))){refreshAllRows();markFallbackWires();toast('Kept the existing connection','ok');return;}
+  quiet(()=>olds.forEach(w=>editor.removeSingleConnection(w.o,w.i,w.oc,w.ic)));
+  editor.addConnection(src,dst,info.output_class,info.input_class); // runs the normal rules again
+  const kept=(graph()[src]?.outputs?.[info.output_class]?.connections||[]).some(c=>String(c.node)===String(dst));
+  if(!kept)quiet(()=>olds.forEach(w=>editor.addConnection(w.o,w.i,w.oc,w.ic))); // new wire was refused: put the old ones back
+  else toast('Connection moved','ok');
+  refreshAllRows();markFallbackWires();
+}
+onInit(()=>editor.on('connectionRemoved',()=>refreshAllRows()));
+onInit(()=>editor.on('nodeRemoved',()=>refreshAllRows()));
+
+/* ---- wire removal ------------------------------------------------------ */
+let selConn=null;
+onInit(()=>editor.on('connectionSelected',c=>{selConn=c;}));
+onInit(()=>editor.on('connectionUnselected',()=>{selConn=null;}));
+function removeWire(outN,inN,outC,inC){
+  if(typeOf(inN)==='invalid'||typeOf(inN)==='noinput'){toast('Invalid and no selection stay attached to the menu.','err');return;}
+  editor.removeSingleConnection(outN,inN,outC,inC);toast('Wire removed','ok');
+}
+onInit(()=>cv.addEventListener('contextmenu',e=>{
+  const path=e.target.closest('.main-path');if(!path)return;e.preventDefault();
+  const conn=path.closest('.connection');if(!conn)return;
+  let outN,outC,inN,inC;conn.classList.forEach(c=>{if(c.startsWith('node_in_node-'))inN=c.replace('node_in_node-','');if(c.startsWith('node_out_node-'))outN=c.replace('node_out_node-','');if(c.startsWith('output_'))outC=c;if(c.startsWith('input_'))inC=c;});
+  if(outN&&inN&&outC&&inC)removeWire(outN,inN,outC,inC);
+}));
+// Drawflow's own Delete handler removes the selected node or wire directly,
+// skipping the guards. Catch the key first and route it through them.
+onInit(()=>window.addEventListener('keydown',e=>{
+  if(e.key!=='Delete'&&e.key!=='Backspace')return;
+  if(!cv.contains(e.target))return;
+  e.stopPropagation();
+  const t=e.target;if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable))return;
+  e.preventDefault();
+  if(selConn){const c=selConn;selConn=null;removeWire(c.output_id,c.input_id,c.output_class,c.input_class);return;}
+  if(editor.node_selected)removeNode(editor.node_selected.id.replace('node-',''));
+},true));
+
+/* ---- kebab ------------------------------------------------------------- */
+let kpopEl=null;
+function closeKebab(){if(kpopEl){kpopEl.remove();kpopEl=null;}}
+onInit(()=>document.addEventListener('click',e=>{if(kpopEl&&!kpopEl.contains(e.target)&&!e.target.classList.contains('kebab'))closeKebab();}));
+function showKebab(e){
+  e.stopPropagation();closeKebab();
+  const nodeEl=e.target.closest('.drawflow-node');if(!nodeEl)return;
+  const id=nodeEl.id.replace('node-','');
+  const rect=e.target.getBoundingClientRect();
+  const pop=document.createElement('div');pop.className='kpop';pop.style.left=rect.right+'px';pop.style.top=rect.bottom+'px';
+  pop.innerHTML=typeOf(id)==='handler'
+    ? `<div class="ki" onclick="DrawflowIVR.h.closeKebab();DrawflowIVR.h.openInsp(${id});">&#9998; Edit</div><div class="sep"></div><div class="ki danger" onclick="DrawflowIVR.h.closeKebab();DrawflowIVR.h.removeNode(${id});">&#8634; Reset to default</div>`
+    : `<div class="ki" onclick="DrawflowIVR.h.closeKebab();DrawflowIVR.h.openInsp(${id});">&#9998; Edit</div><div class="ki" onclick="DrawflowIVR.h.closeKebab();DrawflowIVR.h.dupNode(${id});">&#10697; Duplicate</div><div class="sep"></div><div class="ki danger" onclick="DrawflowIVR.h.closeKebab();DrawflowIVR.h.removeNode(${id});">&#128465; Delete</div>`;
+  uiRoot.appendChild(pop);kpopEl=pop;
+}
+
+/* =========================================================================
+   INSPECTOR
+   ========================================================================= */
+let curInspId=null;
+
+function selHtml(dataField,onchange,options,current,placeholder,locked){
+  return `<select data-field="${dataField}" ${locked?'disabled':''} onchange="DrawflowIVR.h.${onchange}"><option value="">${placeholder}</option>`+
+    options.map(o=>`<option value="${o.id}" ${current===o.id?'selected':''}>${escapeHtml(o.name)}</option>`).join('')+`</select>`;
+}
+function langVoiceRow(setter,id,m,locked){
+  const dis=locked?' disabled':'';
+  return `<div class="klv"><select${dis} onchange="DrawflowIVR.h.${setter}(${id},'lang',this.value)">`+
+    LANGS.map(l=>`<option ${m.lang===l?'selected':''}>${l}</option>`).join('')+`</select>`+
+    `<select${dis} onchange="DrawflowIVR.h.${setter}(${id},'voice',this.value)">`+
+    VOICES.map(v=>`<option value="${v.v}" ${m.voice===v.v?'selected':''}>${v.n}</option>`).join('')+`</select></div>`;
+}
+// Shared text / audio message control used by the welcome message and by
+// every message inside the call action handler.
+function msgControl(setter,id,m,fieldPrefix,label,hint,locked){
+  const isTxt=m.mode==='text';
+  const click=(mode)=>locked?'':`onclick="DrawflowIVR.h.${setter}(${id},'mode','${mode}')"`;
+  return `<div class="fieldwrap${locked?' is-locked':''}"><label>${label}${hint?` <span class="note">${hint}</span>`:''}</label>`+
+    `<div class="modetog"><span class="${isTxt?'on':''}" ${click('text')}>Text</span><span class="${!isTxt?'on':''}" ${click('audio')}>Audio</span></div>`+
+    (isTxt
+      ? `<textarea data-field="${fieldPrefix}Text" maxlength="${MAX_MSG}" ${locked?'disabled':''} oninput="DrawflowIVR.h.${setter}(${id},'text',this.value)">${escapeHtml(m.text)}</textarea>`+langVoiceRow(setter,id,m,locked)
+      : selHtml(fieldPrefix+'File',`${setter}(${id},'file',this.value)`,AUDIO_LIB,m.file,'-- Select audio --',locked))+
+    `</div>`;
+}
+
+let inspKeyIdx=0,inspKeyForce=null,inspFocusWel=false;
+function toggleKey(id,i){inspKeyIdx=inspKeyIdx===i?-1:i;openInsp(id);}
+function actionLabel(type){return ACTIONS.find(a=>a.type===type)?.label||'No action';}
+function openInsp(id){
+  const type=typeOf(id);if(!type)return;
+  // Switching to another node settles the open draft first.
+  if(draft&&draft.id!==String(id)&&!resolveDraft())return;
+  clearErrors();
+  const switching=String(curInspId)!==String(id);
+  curInspId=id;
+  if(!draft)beginEdit(id);
+  const m=META[type],s=store[id]||(store[id]=blankStore(type));
+  if(switching&&type==='dtmf'){
+    if(inspKeyForce!=null){inspKeyIdx=inspKeyForce;inspKeyForce=null;}
+    else{
+      const empty=(s.keyData||[]).findIndex((_,i)=>!targetOf(id,i));
+      inspKeyIdx=empty>=0?empty:0;
+    }
+  }
+  document.getElementById('ivr-iBadge').innerHTML=m.badge;
+  document.getElementById('ivr-iBadge').style.color=m.color;
+  document.getElementById('ivr-iTitle').textContent=FIXED.includes(type)||type==='handler'||type==='invalid'||type==='noinput'?m.title:'Edit '+m.title;
+
+  if(type==='entry')
+    return showInsp(id,type,msgControl('setWel',id,s.wel,'wel','Greeting',''));
+  if(type==='message')
+    return showInsp(id,type,msgControl('setWel',id,s.wel,'wel','Message','played before the next menu'));
+  if(type==='invalid'||type==='noinput'){
+    const hint=type==='invalid'?'played when the caller presses a key that is not on the menu':'played when the caller presses nothing at all';
+    return showInsp(id,type,msgControl('setFixMsg',id,ivrCfg[s.ref],s.ref,'Message',hint)+
+      `<div class="ro">Applies to every menu in this IVR. The call then goes to the IVR fallback handler.</div>`);
+  }
+  if(type==='handler')
+    return showInsp(id,type,handlerInsp(id)+`<span class="note">Remove replaces this with the Default Action Handler.</span>`);
+
+  let html=`<div class="fieldwrap"><label>Name</label><input id="ivr-fName" data-field="name" value="${escapeHtml(s.name)}" maxlength="${MAX_NAME}" oninput="DrawflowIVR.h.setName(${id},this.value)"></div>`;
+
+  if(type==='dtmf'){
+    const kd=s.keyData,isTxt=s.menuMode==='text';
+    html=`<div class="sec"><div class="sh">Menu</div>`+
+      `<div class="fieldwrap"><label>Name</label><input id="ivr-fName" data-field="name" value="${escapeHtml(s.name)}" maxlength="${MAX_NAME}" oninput="DrawflowIVR.h.setName(${id},this.value)"></div>`+
+      `<div class="fieldwrap" style="margin-top:12px"><label>Prompt</label>`+
+      `<div class="modetog"><span class="${isTxt?'on':''}" onclick="DrawflowIVR.h.setMenuMode(${id},'text')">Text</span><span class="${!isTxt?'on':''}" onclick="DrawflowIVR.h.setMenuMode(${id},'audio')">Audio</span></div>`;
+    if(!isTxt){
+      html+=selHtml('menuFile',`setMenuFile(${id},this.value)`,AUDIO_LIB,s.menuFile,'-- Select audio --')+
+        `<span class="note">One file plays the whole prompt. Each key only needs a short label.</span>`;
+    }
+    html+=`</div></div>`;
+    html+=`<div class="sec"><div class="sh">Keys <span>${kd.length}/${MAX_KEYS} · level ${levelOf(id)} of ${MAX_LEVELS}</span></div><div class="keys">`;
+    kd.forEach((d,i)=>{
+      const free=POOL.filter(k=>k===d.key||!usedKeys(id).includes(k));
+      const t=targetOf(id,i),curType=wiredAction(t),open=inspKeyIdx===i;
+      const title=d.name||('Key '+d.key);
+      const act=curType?actionLabel(curType):'No action';
+      html+=`<div class="k${open?' open':''}${curType?'':' nowire'}" data-ki="${i}">`+
+        `<div class="ksum" onclick="DrawflowIVR.h.toggleKey(${id},${i})"><span class="kb">${d.key}</span>`+
+        `<span class="ks"><b>${escapeHtml(title)}</b><i>${escapeHtml(act)}</i></span>`+
+        `<button class="kx" title="Remove key" onclick="event.stopPropagation();DrawflowIVR.h.removeKeyFromInsp(${id},${i})">&times;</button></div>`;
+      if(open){
+        html+=`<div class="kbody"><div class="khead"><select style="width:auto;flex:1" onchange="DrawflowIVR.h.setKeyDigit(${id},${i},this.value)">`+
+          free.map(k=>`<option value="${k}" ${k===d.key?'selected':''}>Key ${k}</option>`).join('')+`</select></div>`;
+        html+=`<label>Action</label><select data-field="action" onchange="DrawflowIVR.h.setKeyAction(${id},${i},this.value)">`+
+          `<option value="">-- Select action --</option>`+
+          ACTIONS.map(a=>{
+            const off=actionOff(a.type,id,i);
+            return `<option value="${a.type}" ${curType===a.type?'selected':''} ${off?'disabled':''}>${a.label}</option>`;
+          }).join('')+`</select>`;
+        if(isTxt){
+          html+=`<label>What the caller hears</label><textarea data-field="keyName" placeholder="Press ${d.key} for …" maxlength="${MAX_MSG}" oninput="DrawflowIVR.h.setKeyField(${id},${i},'name',this.value)">${escapeHtml(d.name)}</textarea>`+
+            `<div class="klv"><select onchange="DrawflowIVR.h.setKeyField(${id},${i},'lang',this.value)">`+
+            LANGS.map(l=>`<option ${d.lang===l?'selected':''}>${l}</option>`).join('')+`</select>`+
+            `<select onchange="DrawflowIVR.h.setKeyField(${id},${i},'voice',this.value)">`+
+            VOICES.map(v=>`<option value="${v.v}" ${d.voice===v.v?'selected':''}>${v.n}</option>`).join('')+`</select></div>`;
+        } else {
+          html+=`<label>Key label</label><input data-field="keyName" placeholder="Menu name (e.g. Sales)" maxlength="${MAX_MSG}" value="${escapeHtml(d.name)}" oninput="DrawflowIVR.h.setKeyField(${id},${i},'name',this.value)">`;
+        }
+        html+=`</div>`;
+      }
+      html+=`</div>`;
+    });
+    const avail=POOL.filter(k=>!usedKeys(id).includes(k));
+    html+=`</div><div class="addkey"><select id="ivr-newKeySel" ${avail.length?'':'disabled'}>`+
+      avail.map(k=>`<option value="${k}">Key ${k}</option>`).join('')+
+      `</select><button onclick="DrawflowIVR.h.addKeyFromInsp(${id})" ${avail.length?'':'disabled'}>Add key</button></div></div>`;
+  }
+  else if(type==='agent'){
+    html+=`<div class="fieldwrap"><label>Agent</label>`+
+      selHtml('agentId',`setField(${id},'agentId',this.value)`,AGENTS.filter(a=>a.type==='agent'),s.agentId,'-- Select agent --')+`</div>`;
+  }
+  else if(type==='queue'){
+    html+=`<div class="fieldwrap"><label>Queue</label>`+
+      selHtml('queueId',`setField(${id},'queueId',this.value)`,AGENTS.filter(a=>a.type==='group'),s.queueId,'-- Select queue --')+`</div>`;
+  }
+  else if(type==='extension'){
+    html+=`<div class="fieldwrap"><label>Collect digits</label><input type="number" min="1" max="10" value="${s.digits}" oninput="DrawflowIVR.h.setField(${id},'digits',this.value)" style="width:90px"></div>`;
+  }
+  else if(type==='forward'){
+    html+=`<div class="fieldwrap"><label>Forward to <span class="note">number country: ${NUMBER_COUNTRY}</span></label>`+
+      `<input data-field="fwd" placeholder="+1 415 555 0100" value="${escapeHtml(s.fwd)}" oninput="DrawflowIVR.h.setField(${id},'fwd',this.value)"></div>`;
+  }
+  else if(type==='siptrunk'){
+    html+=`<div class="fieldwrap"><label>Elastic SIP Trunk</label>`+
+      selHtml('trunkId',`setField(${id},'trunkId',this.value)`,TRUNKS,s.trunkId,'-- Select trunk --')+`</div>`;
+  }
+  else if(type==='voicemail'){
+    html+=msgControl('setNodeMsg',id,s.msg,'hMsg','Voicemail greeting','played if no one answers');
+  }
+  else if(type==='hangup'){
+    html+=msgControl('setNodeMsg',id,s.msg,'hMsg','Hangup message','optional — played before the call ends');
+  }
+  else if(type==='gotoprev'){
+    html+=`<div class="ro">Returns the caller to the previous menu level.</div>`;
+  }
+  else if(type==='gotomain'){
+    html+=`<div class="ro">Returns the caller to the root (main) menu.</div>`;
+  }
+  else if(type==='repeat'){
+    html+=`<div class="ro">Replays the current menu prompt.</div>`;
+  }
+
+  if(HAS_WELCOME.includes(type)){
+    html+=`<div class="sec" id="welSec">`+msgControl('setWel',id,s.wel,'wel','Welcome message','played after the caller presses the key that leads here')+`</div>`;
+  }
+
+  showInsp(id,type,html);
+}
+function showInsp(id,type,html){
+  document.getElementById('ivr-iBody').innerHTML=html;
+  const rm=FIXED.includes(type)||type==='invalid'||type==='noinput'?'':`<button class="rm" onclick="DrawflowIVR.h.removeNode(${id})">Remove</button>`;
+  document.getElementById('ivr-iFoot').innerHTML=
+    `<button class="primary" onclick="DrawflowIVR.h.saveEdit()">Save</button><button onclick="DrawflowIVR.h.cancelEdit()">Cancel</button>`+
+    `<span class="dirty" id="ivr-iDirty"></span><span style="flex:1"></span>${rm}`;
+  document.getElementById('ivr-insp').classList.add('open');
+  updateDirty();
+  if(inspFocusWel){
+    inspFocusWel=false;
+    const el=document.querySelector('#ivr-iBody [data-field="welText"], #ivr-iBody [data-field="welFile"]');
+    if(el){el.focus();el.scrollIntoView({block:'nearest'});}
+  }
+}
+
+/* ---- draft: panel edits apply live, but Cancel puts them back ---------- */
+// Field edits write straight to the store so the canvas previews as you type.
+// A snapshot taken when the panel opens is what Cancel restores. Anything that
+// changes the canvas itself (keys, actions, duplicate, reset) saves the draft.
+let draft=null; // {id, base: JSON of the snapshot}
+const clone=v=>JSON.parse(JSON.stringify(v));
+function snapOf(id){
+  const t=typeOf(id);
+  if(t==='handler')return clone(handlerOfNode(id));
+  if(t==='invalid'||t==='noinput')return clone(ivrCfg[store[id].ref]);
+  if(t==='entry')return clone({wel:store[id].wel});
+  const {handler,hnode,...rest}=store[id]; // edited in its own panel
+  return clone(rest);
+}
+function applySnap(id,val){
+  const t=typeOf(id);
+  if(t==='handler'){
+    const o=store[id].owner;
+    if(o==='__ivr')ivrCfg.handler=val;else store[o].handler=val;
+    renderHandlerNode(id);refreshAllRows();return;
+  }
+  if(t==='invalid'||t==='noinput'){
+    ivrCfg[store[id].ref]=val;
+    Object.keys(graph()).forEach(i=>{if(typeOf(i)==='invalid'||typeOf(i)==='noinput')renderCard(i);});
+    return;
+  }
+  if(t==='entry'){
+    store[id].wel=val.wel;
+    renderCard(id);return;
+  }
+  Object.assign(store[id],val);
+  const el=document.querySelector('#node-'+id+' .tt');
+  if(el&&!FIXED.includes(t))el.textContent=store[id].name||META[t].title;
+  if(t==='dtmf')renderRows(id);
+  if(t==='message'||t==='voicemail'||t==='hangup'||HAS_WELCOME.includes(t))renderPrompt(id);
+}
+function beginEdit(id){
+  if(typeOf(id)==='handler'){const h=handlerOfNode(id);if(!(h.name||'').trim())h.name=HANDLER_PREFILL_NAME;}
+  draft={id:String(id),base:JSON.stringify(snapOf(id))};
+}
+function isDirty(){return !!draft&&!!graph()[draft.id]&&JSON.stringify(snapOf(draft.id))!==draft.base;}
+function updateDirty(){const el=document.getElementById('ivr-iDirty');if(el)el.textContent=isDirty()?'Unsaved':'';}
+function rebaseDraft(id){
+  if(!draft||draft.id!==String(id))return;
+  draft.base=JSON.stringify(snapOf(draft.id));updateDirty();
+}
+function discardDraft(){
+  if(!draft){closeInsp();return;}
+  const d=draft,dirty=isDirty();draft=null;
+  if(dirty)applySnap(d.id,JSON.parse(d.base));
+  closeInsp();
+}
+// True when it is safe to move on: nothing unsaved, or the user chose to discard.
+function resolveDraft(){
+  if(!draft)return true;
+  if(isDirty()&&!confirm('Discard unsaved changes?'))return false;
+  discardDraft();return true;
+}
+function requestClose(){if(draft)resolveDraft();else closeInsp();}
+function cancelEdit(){discardDraft();}
+function saveEdit(){
+  if(!draft){closeInsp();return;}
+  clearErrors();
+  const err=validateNode(draft.id);
+  if(err){toast(err.msg,'err');markFieldError(err);return;}
+  draft=null;closeInsp();toast('Changes saved','ok');
+}
+onInit(()=>{
+  document.getElementById('ivr-insp').addEventListener('input',updateDirty);
+  document.getElementById('ivr-insp').addEventListener('change',updateDirty);
+});
+
+function toggleHelp(e){e.stopPropagation();document.getElementById('ivr-helpPop').classList.toggle('open');}
+onInit(()=>document.addEventListener('click',e=>{
+  const p=document.getElementById('ivr-helpPop');
+  if(p.classList.contains('open')&&!e.target.closest('.helppop')&&!e.target.closest('.helpbtn'))p.classList.remove('open');
+}));
+function handlerInsp(hid){
+  const own=store[hid].owner,h=handlerOfNode(hid),isIvr=own==='__ivr';
+  const hint=isIvr?'answers an invalid key or no key. Forward To is not offered here.'
+    :`used when "${escapeHtml(store[own]?.name||'the target')}" is busy or unavailable`;
+  const html=handlerBlock(hid,h,{hideSubAgent:!isIvr&&typeOf(own)==='extension',hideForward:isIvr,
+    setter:'setHN',msgSetter:'setHNMsg',hint});
+  renderHandlerNode(hid); // handlerBlock may have re-filled an empty name
+  return html;
+}
+
+// `arg` is the literal first argument handed to the setters — a node id for a
+// menu action handler, or a quoted string for the IVR-level one.
+function handlerBlock(arg,h,o){
+  if(!(h.name||'').trim())h.name=HANDLER_PREFILL_NAME; // the dialog re-fills an empty name
+  const opts=[['voicemail','Voicemail'],['subagent','Sub-agent'],['forward','Forward To'],['hangup','Hangup'],['siptrunk','Elastic SIP Trunk']]
+    .filter(x=>!(x[0]==='subagent'&&o.hideSubAgent))
+    .filter(x=>!(x[0]==='forward'&&o.hideForward));
+  const S=o.setter,M=o.msgSetter;
+  let html=`<div class="grp"><label>Call action handler <span class="note">${o.hint}</span></label>`;
+  html+=`<input data-field="hName" placeholder="Handler name" maxlength="${MAX_NAME}" value="${escapeHtml(h.name)}" oninput="DrawflowIVR.h.${S}(${arg},'name',this.value)">`;
+  html+=`<select onchange="DrawflowIVR.h.${S}(${arg},'action',this.value)">`+
+    opts.map(x=>`<option value="${x[0]}" ${h.action===x[0]?'selected':''}>${x[1]}</option>`).join('')+`</select>`;
+  if(h.action==='subagent'){
+    html+=selHtml('hSubId',`${S}(${arg},'subId',this.value)`,AGENTS.map(a=>({id:a.id,name:a.name+(a.type==='group'?' (queue)':'')})),h.subId,'-- Select sub-agent --');
+    html+=`<select onchange="DrawflowIVR.h.${S}(${arg},'subFallback',this.value)">`+
+      `<option value="voicemail" ${h.subFallback==='voicemail'?'selected':''}>Then voicemail</option>`+
+      `<option value="hangup" ${h.subFallback==='hangup'?'selected':''}>Then hangup</option></select>`;
+  }
+  if(h.action==='forward')
+    html+=`<input data-field="hFwd" placeholder="+1 415 555 0100" value="${escapeHtml(h.fwd)}" oninput="DrawflowIVR.h.${S}(${arg},'fwd',this.value)">`;
+  if(h.action==='siptrunk')
+    html+=selHtml('hTrunkId',`${S}(${arg},'trunkId',this.value)`,TRUNKS,h.trunkId,'-- Select trunk --');
+  if(handlerNeedsMsg(h))
+    html+=msgControl(M,arg,h.msg,'hMsg',handlerMsgLabel(h),'');
+  html+=`</div>`;
+  return html;
+}
+function handlerNeedsMsg(h){
+  if(h.action==='voicemail'||h.action==='hangup')return true;
+  if(h.action==='subagent')return h.subFallback!=='hangup';
+  return false;
+}
+function handlerMsgLabel(h){
+  if(h.action==='hangup')return 'Hangup message (optional)';
+  if(h.action==='subagent')return 'Fallback voicemail greeting';
+  return 'Voicemail greeting';
+}
+
+/* ---- inspector setters ------------------------------------------------- */
+function closeInsp(){document.getElementById('ivr-insp').classList.remove('open');curInspId=null;draft=null;}
+function setName(id,val){store[id].name=val;const el=document.querySelector('#node-'+id+' .tt');if(el)el.textContent=val||META[typeOf(id)].title;}
+function setField(id,field,val){store[id][field]=val;}
+function setWel(id,field,val){
+  const w=store[id].wel;w[field]=val;
+  if(typeOf(id)==='entry')renderCard(id);
+  if(typeOf(id)==='message'||HAS_WELCOME.includes(typeOf(id)))renderPrompt(id);
+  if(field==='mode')openInsp(id);
+}
+function setNodeMsg(id,field,val){
+  const m=store[id].msg;if(!m)return;
+  m[field]=val;renderPrompt(id);
+  if(field==='mode')openInsp(id);
+}
+function setFixMsg(id,field,val){
+  ivrCfg[store[id].ref][field]=val;
+  Object.keys(graph()).forEach(i=>{if(typeOf(i)==='invalid'||typeOf(i)==='noinput')renderCard(i);});
+  if(field==='mode')openInsp(id);
+}
+function setHN(hid,field,val){
+  handlerOfNode(hid)[field]=val;renderHandlerNode(hid);
+  if(field==='name'&&store[hid].owner==='__ivr')refreshAllRows(); // every menu row names the fallback
+  if(field==='action'||field==='subFallback')openInsp(hid);
+}
+function setHNMsg(hid,field,val){
+  handlerOfNode(hid).msg[field]=val;
+  if(field==='mode')openInsp(hid);
+}
+// Switching announcement mode clears names and audio on every key at this level.
+function setMenuMode(id,mode){
+  const s=store[id];if(s.menuMode===mode)return;
+  const dirty=s.keyData.some(d=>d.name&&d.name.trim())||!!s.menuFile;
+  if(dirty&&!confirm('Changing the announcement mode clears the name and audio on every key at this level. Continue?')){openInsp(id);return;}
+  if(dirty){s.keyData.forEach(d=>{d.name='';});s.menuFile='';}
+  s.menuMode=mode;renderRows(id);openInsp(id);
+}
+// The level audio file is shared by every key on the level.
+function setMenuFile(id,val){
+  const s=store[id];
+  if(s.menuFile&&val&&val!==s.menuFile&&!confirm('This audio file is used by every key on this level. Replace it?')){openInsp(id);return;}
+  s.menuFile=val;
+}
+function removeKeyFromInsp(id,idx){
+  const t=targetOf(id,idx);
+  if(t&&!confirm('Deleting this key also deletes the action and every menu under it. Continue?'))return;
+  removeKey(id,idx);rebaseDraft(id);openInsp(id);
+}
+// One entry point for every delete: the Remove button, the kebab and the keyboard.
+function removeNode(id){
+  const t=typeOf(id);
+  if(FIXED.includes(t)){toast('This node is always part of the IVR and can\u2019t be deleted.','err');return;}
+  if(t==='invalid'||t==='noinput'){toast('Invalid and no selection stay attached to the menu.','err');return;}
+  if(t==='handler'){resetHandler(id);return;}
+  delNode(id);
+}
+function delNode(id){
+  const kids=childrenOf(id).filter(c=>!['handler','invalid','noinput'].includes(typeOf(c)));
+  if(kids.length&&!confirm('Deleting this node also deletes everything under it. Continue?'))return;
+  const p=parentOf(id);
+  deleteBranch(id); // closes the panel only if it was showing a deleted node
+  if(p)renderRows(p);
+}
+// A handler is never removed outright; removing it restores the default.
+function resetHandler(hid){
+  if(!confirm('Remove this call action handler? It is replaced with the Default Action Handler.'))return;
+  const own=store[hid].owner;
+  if(own==='__ivr')ivrCfg.handler=newHandler();else store[own].handler=newHandler();
+  renderHandlerNode(hid);refreshAllRows();
+  rebaseDraft(hid);
+  if(curInspId==hid)openInsp(hid);
+  toast('Handler reset to Default Action Handler','ok');
+}
+function dupNode(id){
+  const type=typeOf(id),s=store[id];
+  if(FIXED.includes(type)||type==='handler'||type==='invalid'||type==='noinput')return;
+  rebaseDraft(id); // the copy takes what is on screen, so that becomes saved
+  const n=graph()[id];
+  const nid=addNode(type,n.pos_x+30,n.pos_y+30);
+  const inv=store[nid].invalidId,no=store[nid].noinputId;
+  store[nid]=JSON.parse(JSON.stringify(s));
+  if(inv)store[nid].invalidId=inv;if(no)store[nid].noinputId=no;
+  store[nid].name=s.name+' (copy)';
+  if(type==='dtmf'){
+    // outputs are created by addKey, so rebuild them from the copied key list
+    const keys=store[nid].keyData.slice();store[nid].keyData=[];
+    stripFixPorts(nid);
+    keys.forEach(k=>{store[nid].keyData.push(k);editor.addNodeOutput(nid);});
+    addFixPorts(nid);renderRows(nid);
+  }
+  const el=document.querySelector('#node-'+nid+' .tt');if(el)el.textContent=store[nid].name;
+  if(type==='message'||type==='voicemail'||type==='hangup'||HAS_WELCOME.includes(type))renderPrompt(nid);
+  toast('Node duplicated','ok');
+}
+
+/* =========================================================================
+   COLLAPSIBLE KEY BRANCHES
+   A chevron on a wired key hides everything below it. Nodes slide into the
+   key's port and fade; expanding reverses it. UI state only, not in the payload.
+   ========================================================================= */
+const collapsedKeys={}; // menuId -> {keyDigit:true}
+function isCollapsed(menu,idx){const k=store[menu]?.keyData?.[idx]?.key;return !!(k&&collapsedKeys[menu]&&collapsedKeys[menu][k]);}
+function setCollapsed(menu,idx,v){
+  const k=store[menu]?.keyData?.[idx]?.key;if(!k)return;
+  if(v){(collapsedKeys[menu]=collapsedKeys[menu]||{})[k]=true;}
+  else if(collapsedKeys[menu]){delete collapsedKeys[menu][k];}
+}
+function subtreeIds(root){
+  const out=[],seen=new Set();
+  const walk=id=>{id=String(id);if(seen.has(id)||!graph()[id])return;seen.add(id);out.push(id);childrenOf(id).forEach(walk);};
+  walk(root);return out;
+}
+function hiddenSet(){
+  const h=new Set();
+  Object.keys(graph()).forEach(id=>{
+    if(typeOf(id)!=='dtmf')return;
+    store[id].keyData.forEach((d,i)=>{
+      if(!isCollapsed(id,i))return;
+      const t=targetOf(id,i);if(t)subtreeIds(t).forEach(x=>h.add(x));
+    });
+  });
+  return h;
+}
+// showAll=true reveals every node (used while the layout is computed).
+function applyCollapse(showAll){
+  const h=showAll?new Set():hiddenSet();
+  Object.keys(graph()).forEach(id=>{
+    const el=document.getElementById('node-'+id);if(el)el.classList.toggle('br-hide',h.has(String(id)));
+  });
+  cv.querySelectorAll('.connection').forEach(c=>{
+    const a=[...c.classList].find(x=>x.startsWith('node_in_node-')),b=[...c.classList].find(x=>x.startsWith('node_out_node-'));
+    const i=a?a.replace('node_in_node-',''):null,o=b?b.replace('node_out_node-',''):null;
+    c.classList.toggle('br-hide',(i!==null&&h.has(i))||(o!==null&&h.has(o)));
+  });
+}
+function branchAnchor(menu,idx){
+  const el=document.getElementById('node-'+menu),row=el&&el.querySelectorAll('.rows .row')[idx],d=graph()[menu];
+  if(!el||!row||!d)return[0,0];
+  return[d.pos_x+el.offsetWidth,d.pos_y+yInNode(row,el)+row.offsetHeight/2];
+}
+function refreshWires(ids){ids.forEach(id=>editor.updateConnectionNodes('node-'+id));}
+function wiresOf(id){return[...cv.querySelectorAll('.connection')].filter(c=>c.classList.contains('node_in_node-'+id)||c.classList.contains('node_out_node-'+id));}
+function wiredKeys(menu){return store[menu].keyData.map((d,i)=>i).filter(i=>targetOf(menu,i));}
+// Header toggle state: shown when the menu has wired keys; "on" when every one is collapsed.
+function foldIcon(collapsed){
+  return `<i class="ti ${collapsed?'ti-square-rounded-plus':'ti-square-rounded-minus'}" aria-hidden="true"></i>`;
+}
+function updateMenuToggle(menu){
+  const el=document.getElementById('node-'+menu),b=el&&el.querySelector('.hd .mtg');if(!b)return;
+  const w=wiredKeys(menu);
+  b.classList.toggle('show',w.length>0);if(!w.length)return;
+  const all=w.every(i=>isCollapsed(menu,i)),some=w.some(i=>isCollapsed(menu,i));
+  const n=all?new Set(w.flatMap(i=>subtreeIds(targetOf(menu,i)))).size:0;
+  b.classList.toggle('on',all);b.classList.toggle('part',some&&!all);
+  b.setAttribute('aria-expanded',String(!all));
+  b.setAttribute('aria-label',all?'Expand all branches':'Collapse all branches');
+  b.title=all?'Show the '+n+' hidden node(s) under this menu':(some?'Hide the remaining branches':'Hide everything under this menu');
+  b.innerHTML=foldIcon(all);
+}
+let branchBusy=false;
+// Collapses (or expands) every branch hanging off one menu.
+function toggleBranch(e,menuArg,keyIdx){
+  if(e){e.stopPropagation();e.preventDefault();}
+  if(branchBusy)return;
+  let menu=menuArg;
+  if(menu==null){const nd=e&&e.target.closest('.drawflow-node');menu=nd&&nd.id.replace('node-','');}
+  if(menu==null||!store[menu])return;
+  const keys=keyIdx!=null?[keyIdx].filter(i=>targetOf(menu,i)):wiredKeys(menu);if(!keys.length)return;
+  const collapsing=!keys.every(i=>isCollapsed(menu,i));
+  const before=hiddenSet();
+  keys.forEach(i=>setCollapsed(menu,i,collapsing));
+  const after=hiddenSet();
+  const moving=collapsing?[...after].filter(x=>!before.has(x)):[...before].filter(x=>!after.has(x));
+  if(curInspId!=null&&after.has(String(curInspId)))closeInsp();
+  renderRows(menu);
+  const data=graph(),info={};
+  if(!collapsing)applyCollapse(); // reveal first, then slide out from the keys
+  keys.forEach(i=>{
+    const [ax,ay]=branchAnchor(menu,i);
+    subtreeIds(targetOf(menu,i)).forEach(id=>{
+      if(!moving.includes(id)||info[id])return;
+      const el=document.getElementById('node-'+id),d=data[id];if(!el||!d)return;
+      info[id]={el,ax,ay,ox:d.pos_x,oy:d.pos_y,w:el.offsetWidth,h:el.offsetHeight,wires:wiresOf(id)};
+    });
+  });
+  const reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const dur=reduce||moving.length>80?0:320;
+  const frame=raw=>{
+    const ease=1-Math.pow(1-raw,3),p=collapsing?ease:1-ease;
+    Object.keys(info).forEach(id=>{
+      const n=info[id];
+      n.el.style.left=(n.ox+(n.ax-n.w/2-n.ox)*p)+'px';
+      n.el.style.top=(n.oy+(n.ay-n.h/2-n.oy)*p)+'px';
+      n.el.style.transform='scale('+(1-0.6*p).toFixed(3)+')';
+      n.el.style.opacity=(1-Math.pow(p,1.4)).toFixed(2);
+      n.wires.forEach(w=>{w.style.opacity=(1-Math.pow(p,1.4)).toFixed(2);});
+    });
+    refreshWires(Object.keys(info).concat([String(menu)]));
+  };
+  const finish=()=>{
+    Object.keys(info).forEach(id=>{
+      const n=info[id];
+      n.el.style.left=n.ox+'px';n.el.style.top=n.oy+'px';n.el.style.transform='';n.el.style.opacity='';
+      n.wires.forEach(w=>{w.style.opacity='';});
+    });
+    applyCollapse();
+    refreshWires(Object.keys(info).concat([String(menu)]));
+    branchBusy=false;
+  };
+  branchBusy=true;
+  frame(0);
+  if(!dur){frame(1);finish();return;}
+  let t0=null;
+  const step=ts=>{
+    if(t0===null)t0=ts;
+    const raw=Math.min(1,(ts-t0)/dur);
+    frame(raw);
+    if(raw<1)requestAnimationFrame(step);else finish();
+  };
+  requestAnimationFrame(step);
+}
+// Open every collapsed branch that hides this node (no animation).
+function revealNode(id){
+  let guard=0;
+  while(hiddenSet().has(String(id))&&guard++<20){
+    let done=false;
+    Object.keys(graph()).forEach(m=>{
+      if(done||typeOf(m)!=='dtmf')return;
+      store[m].keyData.forEach((d,i)=>{
+        if(done||!isCollapsed(m,i))return;
+        const t=targetOf(m,i);
+        if(t&&subtreeIds(t).includes(String(id))){setCollapsed(m,i,false);renderRows(m);done=true;}
+      });
+    });
+    if(!done)break;
+  }
+  applyCollapse();
+  refreshWires(Object.keys(graph()));
+}
+
+/* =========================================================================
+   AUTO-LAYOUT
+   ========================================================================= */
+function autoLayout(){
+  const prev={x:editor.canvas_x,y:editor.canvas_y,z:editor.zoom};
+  const data=graph();if(!Object.keys(data).length){toast('Nothing to layout','err');return;}
+  const ids=Object.keys(data);
+  applyCollapse(true); // lay everything out, then hide the collapsed branches again
+  const g=new dagre.graphlib.Graph();g.setGraph({rankdir:'LR',nodesep:26,ranksep:80,marginx:40,marginy:40});g.setDefaultEdgeLabel(()=>({}));
+  ids.forEach(id=>{const el=document.getElementById('node-'+id);g.setNode(id,{width:el.offsetWidth,height:el.offsetHeight});});
+  ids.forEach(id=>{const outs=data[id].outputs;Object.keys(outs).forEach(oc=>outs[oc].connections.forEach(c=>g.setEdge(id,c.node)));});
+  dagre.layout(g);
+  g.nodes().forEach(id=>{const n=g.node(id);if(!n)return;setPos(id,n.x-n.width/2,n.y-n.height/2);});
+  applyCollapse();
+  showAfterLayout(prev);toast('Tidied layout','ok');
+}
+/* After a tidy: if the whole flow fits at a readable zoom, show all of it.
+   Otherwise keep a readable zoom and pan to Incoming call so the flow can be
+   followed from the start. The change of view is animated. */
+const READABLE_ZOOM=0.65;
+function setView(x,y,z){
+  editor.canvas_x=x;editor.canvas_y=y;editor.zoom=z;editor.zoom_last_value=z;
+  editor.precanvas.style.transform='translate('+x+'px, '+y+'px) scale('+z+')';
+}
+/* Mouse wheel zooms in and out around the pointer (pinch on a trackpad too). */
+onInit(()=>{editor.zoom_min=0.25;editor.zoom_max=2;});
+onInit(()=>cv.parentElement.addEventListener('wheel',e=>{
+  if(!cv.contains(e.target)||e.target.closest('.helppop')||e.target.closest('.insp'))return;
+  e.preventDefault();e.stopPropagation(); // replaces Drawflow's Ctrl+wheel handler
+  const z0=editor.zoom;
+  const z1=Math.min(editor.zoom_max,Math.max(editor.zoom_min,z0*Math.exp(-e.deltaY*(e.ctrlKey&&Math.abs(e.deltaY)<50?0.01:0.0015))));
+  if(Math.abs(z1-z0)<1e-4)return;
+  const c=cv.getBoundingClientRect(),cx=e.clientX-c.left,cy=e.clientY-c.top;
+  const og=getComputedStyle(editor.precanvas).transformOrigin.split(' ').map(parseFloat),ox=og[0]||0,oy=og[1]||0;
+  const wx=(cx-editor.canvas_x-ox)/z0+ox,wy=(cy-editor.canvas_y-oy)/z0+oy; // canvas point under the pointer
+  setView(cx-ox-(wx-ox)*z1,cy-oy-(wy-oy)*z1,z1);
+},{passive:false,capture:true}));
+function showAfterLayout(prev){
+  fitView();
+  let to={x:0,y:0,z:editor.zoom};
+  if(to.z<READABLE_ZOOM-1e-9&&FIX.entry!=null){
+    const d=graph()[FIX.entry],el=document.getElementById('node-'+FIX.entry),z=Math.max(READABLE_ZOOM,editor.zoom_min);
+    if(d&&el){
+      const c=cv.getBoundingClientRect();
+      // the canvas scales around its centre, so account for the transform origin
+      const og=getComputedStyle(editor.precanvas).transformOrigin.split(' ').map(parseFloat),ox=og[0]||0,oy=og[1]||0;
+      to={z,x:48-ox-(d.pos_x-ox)*z,y:c.height/2-oy-(d.pos_y+el.offsetHeight/2-oy)*z};
+    }
+  }
+  const reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if(reduce){setView(to.x,to.y,to.z);return;}
+  setView(prev.x,prev.y,prev.z);
+  const t0=performance.now(),dur=380;
+  const step=now=>{
+    const k=Math.min(1,(now-t0)/dur),e=1-Math.pow(1-k,3);
+    setView(prev.x+(to.x-prev.x)*e,prev.y+(to.y-prev.y)*e,prev.z+(to.z-prev.z)*e);
+    if(k<1)requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+// Back to no pan and 100%, then zoom out step by step until the whole flow
+// is on screen (down to Drawflow's minimum zoom).
+function fitView(){
+  editor.canvas_x=0;editor.canvas_y=0;editor.zoom=1;editor.zoom_last_value=1;
+  editor.precanvas.style.transform='translate(0px, 0px) scale(1)';
+  const c=cv.getBoundingClientRect(),M=16;
+  const fits=()=>[...cv.querySelectorAll('.drawflow-node:not(.br-hide)')]
+    .every(el=>{const r=el.getBoundingClientRect();return r.left>=c.left+M&&r.top>=c.top+M&&r.right<=c.right-M&&r.bottom<=c.bottom-M;});
+  let guard=0;
+  while(!fits()&&editor.zoom>editor.zoom_min+1e-9&&guard++<10)editor.zoom_out();
+}
+function setPos(id,x,y){const d=graph()[id];if(!d)return;d.pos_x=x;d.pos_y=y;const el=document.getElementById('node-'+id);el.style.left=x+'px';el.style.top=y+'px';editor.updateConnectionNodes('node-'+id);}
+
+/* =========================================================================
+   VALIDATION
+   Runs in the spec's order: audio level, text key, root menu, profile name,
+   empty branch. The POC-only structural checks (orphans, unwired keys) and
+   the action-target checks run after those, since the spec performs them in
+   the per-key dialog rather than on Save.
+   ========================================================================= */
+function clearErrors(){
+  document.querySelectorAll('.has-error').forEach(el=>el.classList.remove('has-error'));
+  document.querySelectorAll('.field-err').forEach(el=>el.classList.remove('field-err'));
+  document.querySelectorAll('.card-err').forEach(el=>el.classList.remove('card-err'));
+  document.querySelectorAll('.errtip').forEach(el=>el.remove());
+}
+function digitsOf(v){return(v||'').replace(/\D/g,'')}
+function phoneError(v,label){
+  const d=digitsOf(v);
+  if(!d)return `${label} requires digits.`;
+  if(NUMBER_COUNTRY!=='IN'&&d.startsWith('91')&&d.length>=12)
+    return `${label} cannot be an Indian number on a ${NUMBER_COUNTRY} number.`;
+  if(d.length<7||d.length>15)return `${label} is not a valid phone number.`;
+  return null;
+}
+function msgError(m,label,required){
+  if(m.mode==='audio')return m.file?null:`Please select an audio file for the ${label.toLowerCase()}.`;
+  const t=(m.text||'').trim();
+  if(required&&!t)return `Please enter the ${label.toLowerCase()}.`;
+  if((m.text||'').length>MAX_MSG)return "Value can't be more than 1000 chars.";
+  if(t&&RX_MULTILAN.test(m.text))return `Invalid characters in the ${label.toLowerCase()}.`;
+  return null;
+}
+function handlerError(h,type){
+  if(!(h.name||'').trim())return{field:'hName',msg:'Please enter the call action handler name.'};
+  if(h.action==='subagent'&&!h.subId)return{field:'hSubId',msg:'Please select a sub-agent or queue.'};
+  if(h.action==='siptrunk'&&!h.trunkId)return{field:'hTrunkId',msg:'Please select an Elastic SIP Trunk for the handler.'};
+  if(h.action==='forward'){
+    const e=phoneError(h.fwd,'The handler forward number');
+    if(e)return{field:'hFwd',msg:e};
+  }
+  if(handlerNeedsMsg(h)){
+    // hangup text may be empty; every other handler message is required
+    const e=msgError(h.msg,handlerMsgLabel(h),h.action!=='hangup');
+    if(e)return{field:h.msg.mode==='audio'?'hMsgFile':'hMsgText',msg:e};
+  }
+  return null;
+}
+
+function validateTree(){
+  const data=graph();
+  const ids=Object.keys(data);
+  const menus=ids.filter(id=>typeOf(id)==='dtmf');
+  if(!menus.length)return{msg:'Please configure IVR menu.',nodeId:FIX.entry};
+
+  // 1 — audio level: the product warns and still saves. Stop after the first
+  // level so later menus are not also flagged.
+  let audioWarn=null;
+  for(const id of menus){
+    const s=store[id];
+    if(s.menuMode==='audio'&&!s.menuFile){
+      audioWarn={msg:`IVR audio mode selected. Please select audio file in "${s.name}".`,nodeId:id,field:'menuFile',warnOnly:true};
+      break;
+    }
+  }
+  // 2 — key announcement content
+  for(const id of menus){
+    for(let i=0;i<store[id].keyData.length;i++){
+      const e=keyError(store[id],i);if(e)return{...e,nodeId:id};
+    }
+  }
+  // 3 — root menu must carry a key when a menu exists
+  const root=rootMenu();
+  if(root&&!store[root].keyData.length)
+    return{msg:'Please configure at least one key on the main menu.',nodeId:root};
+  // 4 — plan / licence checks belong here in the product; the POC has no licensing
+  // 5 — profile name
+  const name=getIvrName().trim();
+  if(!name)return{msg:'Please enter IVR config name.',field:'ivrName'};
+  // 6 — every Play IVR node must have at least one key
+  for(const id of menus){
+    if(!store[id].keyData.length)
+      return{msg:`"${store[id].name}" IVR menu can't be empty. Please configure menu.`,nodeId:id};
+  }
+  // 7 — nothing may float free. Incoming call does not have to be the parent;
+  // any parentless flow node is a valid start.
+  const seen=new Set();
+  const walk=id=>{id=String(id);if(seen.has(id))return;seen.add(id);childrenOf(id).forEach(walk);};
+  ids.forEach(id=>{if(!parentOf(id)&&typeOf(id)!=='handler')walk(id);});
+  const orphan=ids.find(id=>!seen.has(id));
+  if(orphan)
+    return{msg:`"${store[orphan]?.name||'This node'}" is not connected to the menu tree. Wire it to a key or delete it.`,nodeId:orphan};
+  // 8 — every key needs an action
+  for(const id of menus){
+    const s=store[id];
+    for(let i=0;i<s.keyData.length;i++){
+      if(!targetOf(id,i))
+        return{msg:`Key "${s.keyData[i].key}" has no action. Select an IVR action.`,nodeId:id,keyIdx:i,field:'action'};
+    }
+  }
+  // 9 — the action nodes themselves
+  for(const id of ids){
+    const type=typeOf(id),s=store[id];if(!s)continue;
+    const fe=fieldsError(id);if(fe)return{...fe,nodeId:id};
+    if(type==='message'&&!targetOf(id,0))
+      return{msg:'Connect this message to the next action.',nodeId:id};
+    if(NA_ENDS.includes(type)&&!parentOf(id))
+      return{msg:`"${s.name}" is not connected. Wire it from a Not answered port.`,nodeId:id};
+    if(HAS_HANDLER.includes(type)){
+      const e=naError(id);
+      if(e)return e;
+    }
+  }
+  // 10 — IVR-level: invalid key, no key, the handler answering both, greeting
+  const inv=msgError(ivrCfg.invalid,'Invalid Selection message',true);
+  if(inv)return{msg:inv,nodeId:store[root]?.invalidId,field:ivrCfg.invalid.mode==='audio'?'invalidFile':'invalidText'};
+  const nos=msgError(ivrCfg.noinput,'No Selection message',true);
+  if(nos)return{msg:nos,nodeId:store[root]?.noinputId,field:ivrCfg.noinput.mode==='audio'?'noinputFile':'noinputText'};
+  const he=handlerError(ivrCfg.handler);
+  if(he)return{msg:`${he.msg} (IVR fallback handler)`};
+  const g=store[FIX.entry].wel,ge=msgError(g,'Greeting',false);
+  if(ge)return{msg:ge,nodeId:FIX.entry,field:g.mode==='audio'?'welFile':'welText'};
+  return audioWarn;
+}
+// One key's announcement, per the spec's menu dialog rules.
+function keyError(s,i){
+  const d=s.keyData[i],n=(d.name||'').trim();
+  if(s.menuMode==='text'){
+    if(!n)return{msg:'Please enter IVR menu message.',keyIdx:i};
+    if(!d.name.includes(d.key))
+      return{msg:`IVR menu key "${d.key}" is not present in your message. Please add it. ex:(Press ${d.key} for Support)`,keyIdx:i};
+    if(d.name.length>MAX_MSG)return{msg:"Value can't be more than 1000 chars.",keyIdx:i};
+    if(RX_MULTILAN.test(d.name))return{msg:'Invalid characters in menu message.',keyIdx:i};
+  } else {
+    if(!n)return{msg:'Please enter menu name.',keyIdx:i};
+    if(!RX_AUDIONAME.test(d.name))return{msg:'Invalid characters in menu name.',keyIdx:i};
+  }
+  return null;
+}
+// The fields an action node carries in its own panel.
+function fieldsError(id){
+  const t=typeOf(id),s=store[id];
+  if(t==='agent'&&!s.agentId)return{msg:`Please select an agent in "${s.name}".`,field:'agentId'};
+  if(t==='queue'&&!s.queueId)return{msg:`Please select a queue in "${s.name}".`,field:'queueId'};
+  if(t==='siptrunk'&&!s.trunkId)return{msg:`Please select an Elastic SIP Trunk in "${s.name}".`,field:'trunkId'};
+  if(t==='forward'){const e=phoneError(s.fwd,'Forward number');if(e)return{msg:`${e} (in "${s.name}")`,field:'fwd'};}
+  if(t==='message'){
+    const e=msgError(s.wel,'Message',true);
+    if(e)return{msg:e,field:s.wel.mode==='audio'?'welFile':'welText'};
+  }
+  if(HAS_WELCOME.includes(t)){
+    const e=msgError(s.wel,'Welcome message',false);
+    if(e)return{msg:`${e} (in "${s.name}")`,field:s.wel.mode==='audio'?'welFile':'welText'};
+  }
+  if(t==='voicemail'){
+    const e=msgError(s.msg,'Voicemail greeting',true);
+    if(e)return{msg:`${e} (in "${s.name}")`,field:s.msg.mode==='audio'?'hMsgFile':'hMsgText'};
+  }
+  if(t==='hangup'){
+    const e=msgError(s.msg,'Hangup message',false);
+    if(e)return{msg:`${e} (in "${s.name}")`,field:s.msg.mode==='audio'?'hMsgFile':'hMsgText'};
+  }
+  return null;
+}
+function naError(id){
+  const s=store[id],dest=targetOf(id,0),canvas=e=>({...e,canvasOnly:true});
+  if(isHandlerTarget(id)){
+    if(['agent','queue','siptrunk'].includes(typeOf(id))){
+      if(!dest)return canvas({msg:`Connect Not answered on "${s.name}" to Voicemail or Hangup.`,nodeId:id});
+      if(!NA_NESTED.includes(typeOf(dest)))
+        return canvas({msg:`After a not-answered agent, "${s.name}" can only go to Voicemail or Hangup.`,nodeId:id});
+    } else if(dest){
+      return canvas({msg:`"${s.name}" is already the not-answered action. Do not wire another step.`,nodeId:id});
+    }
+    return null;
+  }
+  if(!dest)return canvas({msg:`Connect Not answered on "${s.name}" to a handler action.`,nodeId:id});
+  const reject=naReject(id,dest);
+  if(reject)return canvas({msg:reject,nodeId:id});
+  return null;
+}
+// What the panel's Save checks: only what that panel can edit.
+function validateNode(id){
+  const t=typeOf(id),s=store[id];
+  if(t==='dtmf'){
+    if(s.menuMode==='audio'&&!s.menuFile)return{msg:'IVR audio mode selected. Please select audio file.',field:'menuFile'};
+    for(let i=0;i<s.keyData.length;i++){const e=keyError(s,i);if(e)return e;}
+    for(let i=0;i<s.keyData.length;i++)
+      if(!targetOf(id,i))return{msg:`Key "${s.keyData[i].key}" has no action. Select an IVR action.`,keyIdx:i,field:'action'};
+    return null;
+  }
+  if(t==='handler'){const e=handlerError(handlerOfNode(id));return e?{msg:e.msg,field:e.field}:null;}
+  if(t==='invalid'||t==='noinput'){
+    const m=ivrCfg[s.ref],e=msgError(m,META[t].title+' message',true);
+    return e?{msg:e,field:s.ref+(m.mode==='audio'?'File':'Text')}:null;
+  }
+  if(t==='entry'){
+    const e=msgError(s.wel,'Greeting',false);
+    if(e)return{msg:e,field:s.wel.mode==='audio'?'welFile':'welText'};
+  }
+  if(t==='message'&&!targetOf(id,0))return{msg:'Connect this message to the next action.'};
+  return fieldsError(id);
+}
+
+function markFieldError(err){
+  setTimeout(()=>{
+    let el=null,host=null;
+    if(err.keyIdx!=null){
+      host=document.querySelector(`#ivr-iBody .k[data-ki="${err.keyIdx}"]`);
+      el=err.field?host?.querySelector(`[data-field="${err.field}"]`):null;
+      el=el||host?.querySelector('textarea,input');
+      if(host)host.classList.add('card-err');
+    } else if(err.field){
+      el=document.querySelector(`#ivr-iBody [data-field="${err.field}"]`);
+      host=el?.closest('.fieldwrap')||el?.closest('.grp')||el?.parentElement;
+    }
+    if(el){el.classList.add('field-err');el.focus();}
+    if(host){
+      const tip=document.createElement('div');tip.className='errtip';tip.textContent=err.msg;
+      host.appendChild(tip);host.scrollIntoView({behavior:'smooth',block:'center'});
+    }
+  },80);
+}
+
+function saveIvr(){
+  // What is on screen is what gets saved; the full check below covers every node.
+  closeInsp();clearErrors();
+  const err=validateTree();
+  if(err&&!err.warnOnly){
+    toast(err.msg,'err');
+    if(err.field==='ivrName'){
+      if(nameInput){nameInput.classList.add('has-error');nameInput.focus();}
+      return;
+    }
+    if(err.nodeId){
+      revealNode(err.nodeId);
+      const el=document.getElementById('node-'+err.nodeId);
+      if(el)el.scrollIntoView({behavior:'smooth',block:'center'});
+      if(err.canvasOnly){
+        el?.classList.add('has-error');
+        return;
+      }
+      setTimeout(()=>{
+        if(err.keyIdx!=null)inspKeyForce=err.keyIdx;
+        // openInsp clears every highlight, so ring the node after it renders
+        openInsp(err.nodeId);
+        document.getElementById('node-'+err.nodeId)?.classList.add('has-error');
+        markFieldError(err);
+      },180);
+    }
+    return;
+  }
+  const data=toIvrData();
+  if(saveHook)saveHook(data);
+  else{
+    document.getElementById('ivr-drawerTitle').textContent='ivrdata payload';
+    document.getElementById('ivr-out').textContent=JSON.stringify(data,null,2);
+    document.getElementById('ivr-drawer').classList.add('open');
+  }
+  if(err&&err.warnOnly){
+    if(err.nodeId)document.getElementById('node-'+err.nodeId)?.classList.add('has-error');
+    toast(err.msg,'err');
+  } else {
+    toast('Saved successfully','ok');
+  }
+  return data;
+}
+
+/* =========================================================================
+   PAYLOAD
+   ========================================================================= */
+function msgOut(m){
+  return m.mode==='audio'
+    ? {mode:'audio',audioId:m.file||''}
+    : {mode:'text',message:m.text||'',audioLanguage:m.lang,audioVoice:m.voice};
+}
+function handlerFrom(id){
+  const dest=targetOf(id,0);if(!dest)return null;
+  const dt=typeOf(dest),ds=store[dest];
+  if(dt==='voicemail')return{name:ds.name||'Voicemail',action:'voicemail',msg:ds.msg||newMsg('')};
+  if(dt==='hangup')return{name:ds.name||'Hangup',action:'hangup',msg:ds.msg||newMsg('')};
+  if(dt==='forward')return{name:ds.name||'Forward',action:'forward',fwd:ds.fwd||'',msg:newMsg('')};
+  if(dt==='siptrunk')return{name:ds.name||'SIP Trunk',action:'siptrunk',trunkId:ds.trunkId||'',msg:newMsg('')};
+  if(dt==='agent'||dt==='queue'){
+    const fb=targetOf(dest,0),ft=fb?typeOf(fb):'voicemail';
+    return{
+      name:ds.name||'Sub-agent',
+      action:'subagent',
+      subId:dt==='agent'?ds.agentId:ds.queueId,
+      subFallback:ft==='hangup'?'hangup':'voicemail',
+      msg:(fb&&store[fb]?.msg)||newMsg(''),
+      fwd:'',trunkId:''
+    };
+  }
+  return null;
+}
+function handlerOut(h){
+  const o={name:h.name||'',actionType:h.action};
+  if(h.action==='forward')o.forwardNumber=digitsOf(h.fwd);
+  if(h.action==='siptrunk')o.sipTrunkId=h.trunkId||'';
+  if(h.action==='subagent'){
+    const a=AGENTS.find(x=>x.id===h.subId);
+    o.agentId=a&&a.type==='agent'?a.id:'';
+    o.groupId=a&&a.type==='group'?a.id:'';
+    o.fallbackActionType=h.subFallback;
+  }
+  if(handlerNeedsMsg(h))o.message=msgOut(h.msg);
+  return o;
+}
+function toIvrData(){
+  const levels={};
+  function build(id,path){
+    const s=store[id],menus=[];
+    s.keyData.forEach((d,i)=>{
+      const raw=targetOf(id,i);if(!raw)return; // validation guarantees a target
+      const welcome=typeOf(raw)==='message'?raw:null;
+      const t=welcome?targetOf(welcome,0):raw;
+      if(!t)return;
+      const tt=typeOf(t),ts=store[t];
+      const entry={key:d.key,name:d.name||'',actionType:META[tt].action};
+      if(s.menuMode==='text'){entry.audioLanguage=d.lang;entry.audioVoice=d.voice;}
+      if(welcome)entry.welcomeMessage=msgOut(store[welcome].wel);
+      else if(tt==='dtmf')entry.welcomeMessage=msgOut(newMsg(''));
+      else       if(HAS_WELCOME.includes(tt))entry.welcomeMessage=msgOut(ts.wel);
+      else if(tt==='hangup')entry.welcomeMessage=msgOut(ts.msg); // optional goodbye played before the call ends
+      if(HAS_HANDLER.includes(tt)){
+        const h=handlerFrom(t);
+        if(h)entry.callActionHandler=handlerOut(h);
+      }
+      if(tt==='agent'){entry.agentId=ts.agentId||'';entry.groupId='';}
+      if(tt==='queue'){entry.agentId='';entry.groupId=ts.queueId||'';}
+      if(tt==='extension')entry.collectDigits=Number(ts.digits)||3;
+      if(tt==='forward')entry.forwardNumber=digitsOf(ts.fwd);
+      if(tt==='siptrunk')entry.sipTrunkId=ts.trunkId||'';
+      menus.push(entry);
+      if(tt==='dtmf')build(t,path+d.key);
+    });
+    levels[path]={menuType:s.menuMode,menuFile:s.menuFile||'',menus};
+  }
+  const root=rootMenu();
+  if(root)build(root,'0');
+  return {
+    ivr:{
+      name:getIvrName(),
+      // The product reads this field on save but renders no input for it, so
+      // the profile-level welcome is always empty. Number-page Welcome is separate.
+      welcome:{mode:'text',message:''},
+      invalidSelection:msgOut(ivrCfg.invalid),
+      noSelection:msgOut(ivrCfg.noinput),
+      callActionHandler:handlerOut(ivrCfg.handler),
+      ...levels
+    }
+  };
+}
+
+/* =========================================================================
+   HELPERS
+   ========================================================================= */
+let toastT;
+function toast(msg,kind){
+  const t=document.getElementById('ivr-toast');t.textContent=msg;
+  t.className='toast show'+(kind?(' '+kind):'');
+  clearTimeout(toastT);toastT=setTimeout(()=>t.className='toast',3200);
+}
+function escapeHtml(s){return(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+
+/* =========================================================================
+   FIXED NODES
+   The page opens with Incoming call only. The first DTMF menu the user adds
+   wires itself under that node.
+   ========================================================================= */
+function initFixed(){
+  FIX.entry=addNode('entry',80,80);
+}
+
+/* =========================================================================
+   SAMPLE IVR — a complete small-business flow that passes every check
+   ========================================================================= */
+function nameNode(id,name){store[id].name=name;const el=document.querySelector('#node-'+id+' .tt');if(el)el.textContent=name;}
+function loadSample(){
+  const userNodes=Object.keys(graph()).filter(id=>!FIXED.includes(typeOf(id)));
+  const r=rootMenu();
+  if((userNodes.length>1||(r&&store[r].keyData.length))&&!confirm('Replace the current flow with the sample IVR?'))return;
+  closeInsp();
+  Object.keys(collapsedKeys).forEach(k=>delete collapsedKeys[k]);
+  userNodes.forEach(id=>{editor.removeNodeId('node-'+id);delete store[id];});
+
+  setIvrName('Acme Corp Main Line');
+  store[FIX.entry].wel=newMsg('Thank you for calling Acme Corp. Please listen to the following options.');
+  ivrCfg.invalid=newMsg('Sorry, that is not a valid option.');
+  ivrCfg.noinput=newMsg('Sorry, we did not receive your selection.');
+  ivrCfg.handler=Object.assign(newHandler(),{name:'Front desk voicemail',
+    msg:newMsg('Sorry, no one is available right now. Please leave a message after the tone.')});
+  renderCard(FIX.entry);
+  const audioMsg=file=>Object.assign(newMsg(''),{mode:'audio',file});
+
+  const wireNa=(from,type,name,fields)=>{
+    const dest=addNode(type,0,0);
+    if(name)nameNode(dest,name);
+    if(fields)Object.assign(store[dest],fields);
+    if(store[dest].msg)renderPrompt(dest);
+    editor.addConnection(from,dest,'output_1','input_1');
+    return dest;
+  };
+  // a key that routes to an action node
+  const act=(menu,key,text,type,name,fields,welcome)=>{
+    addKey(menu,key,text);
+    const n=addNode(type,0,0);nameNode(n,name);Object.assign(store[n],fields||{});
+    if(welcome){store[n].wel=newMsg(welcome);renderPrompt(n);}
+    if(type==='hangup')renderPrompt(n);
+    editor.addConnection(menu,n,'output_'+store[menu].keyData.length,'input_1');
+    return n;
+  };
+  // a key that plays a nested menu, wired straight to it
+  const sub=(menu,key,text,welcome,name)=>{
+    addKey(menu,key,text);
+    const m=addNode('dtmf',0,0);nameNode(m,name);
+    editor.addConnection(menu,m,'output_'+store[menu].keyData.length,'input_1');
+    return m;
+  };
+  // a key that speaks a Message node before the nested menu
+  const subMsg=(menu,key,text,spoken,name)=>{
+    addKey(menu,key,text);
+    const w=addNode('message',0,0);store[w].wel=newMsg(spoken);renderPrompt(w);
+    const m=addNode('dtmf',0,0);nameNode(m,name);
+    editor.addConnection(menu,w,'output_'+store[menu].keyData.length,'input_1');
+    editor.addConnection(w,m,'output_1','input_1');
+    return m;
+  };
+
+  const main=addNode('dtmf',0,0);nameNode(main,'Main menu');
+  editor.addConnection(FIX.entry,main,'output_1','input_1');
+  const sales=act(main,'1','Press 1 for Sales','queue','Sales',{queueId:'gr_01'},'Connecting you to our sales team.');
+  wireNa(sales,'voicemail','Sales voicemail',{msg:newMsg('Our sales team is busy right now. Please leave a message and we will call you back.')});
+  const support=sub(main,'2','Press 2 for Support','You have reached customer support.','Support menu');
+  const ext=act(main,'3','Press 3 to dial an extension','extension','Staff extension',{digits:3},'Please enter the extension number now.');
+  wireNa(ext,'voicemail','Extension voicemail',{msg:newMsg('That extension is not available. Please leave a message after the tone.')});
+  const chicago=act(main,'4','Press 4 for our Chicago office','siptrunk','Chicago office',{trunkId:'tr_01'});
+  store[chicago].wel=audioMsg('aud_002');renderPrompt(chicago);
+  wireNa(chicago,'hangup','Chicago hangup',{msg:newMsg('Sorry, the Chicago office is closed.')});
+  const account=subMsg(main,'5','Press 5 for account services','Welcome to account services.','Account menu');
+  act(main,'8','Press 8 to end the call','hangup','End call',{msg:newMsg('Thank you for calling Acme Corp. Goodbye.')});
+  act(main,'0','Press 0 for the after-hours emergency line','forward','Emergency line',{fwd:'+1 415 555 0199'});
+  act(main,'9','Press 9 to hear these options again','repeat','Repeat menu');
+
+  const billing=act(support,'1','Press 1 for billing questions','agent','Billing',{agentId:'ag_02'},'Transferring you to billing.');
+  const backup=wireNa(billing,'agent','Billing backup',{agentId:'ag_03'});
+  wireNa(backup,'voicemail','Billing voicemail',{msg:newMsg('Billing is busy right now. Please leave a message after the tone.')});
+  const tech=act(support,'2','Press 2 for technical help','queue','Tech support',{queueId:'gr_02'},'Please hold for the next available technician.');
+  wireNa(tech,'forward','Tech overflow line',{fwd:'+1 415 555 0123'});
+  // Main (L1) -> Support (L2) -> Product help (L3) -> Hardware (L4) -> Warranty (L5, max depth)
+  const product=subMsg(support,'3','Press 3 for product help','Let us find the right product team for you.','Product help menu');
+  const hardware=sub(product,'1','Press 1 for hardware','','Hardware menu');
+  const software=sub(product,'2','Press 2 for software','','Software menu');
+  act(product,'8','Press 8 for the previous menu','gotoprev','Back to previous');
+  act(product,'0','Press 0 for the main menu','gotomain','Back to main menu');
+  act(product,'9','Press 9 to hear these options again','repeat','Repeat menu');
+  const router=act(hardware,'1','Press 1 for routers and modems','queue','Hardware support',{queueId:'gr_02'},'Connecting you to hardware support.');
+  wireNa(router,'voicemail','Hardware voicemail',{msg:newMsg('Hardware support is busy. Please leave a message after the tone.')});
+  const warranty=sub(hardware,'2','Press 2 for warranty and repairs','','Warranty menu');
+  act(hardware,'8','Press 8 for the previous menu','gotoprev','Back to previous');
+  act(hardware,'0','Press 0 for the main menu','gotomain','Back to main menu');
+  act(hardware,'9','Press 9 to hear these options again','repeat','Repeat menu');
+  const wDesk=act(warranty,'1','Press 1 to check warranty status','extension','Warranty desk',{digits:4},'Please enter your four digit warranty desk extension.');
+  wireNa(wDesk,'voicemail','Warranty voicemail',{msg:newMsg('The warranty desk is unavailable. Please leave a message.')});
+  // Warranty is level 5 (the maximum), so its keys can only be actions
+  const claimAgent=act(warranty,'2','Press 2 to file a claim','agent','Claims agent',{agentId:'ag_02'},'Transferring you to a claims agent.');
+  wireNa(claimAgent,'hangup','Claims hangup',{msg:newMsg('Our claims team is unavailable. Please call back later.')});
+  act(warranty,'8','Press 8 for the previous menu','gotoprev','Back to previous');
+  act(warranty,'0','Press 0 for the main menu','gotomain','Back to main menu');
+  act(warranty,'9','Press 9 to hear these options again','repeat','Repeat menu');
+  const swSupport=act(software,'1','Press 1 for app support','queue','Software support',{queueId:'gr_01'},'Connecting you to software support.');
+  wireNa(swSupport,'forward','Software overflow',{fwd:'+1 415 555 0144'});
+  act(software,'8','Press 8 for the previous menu','gotoprev','Back to previous');
+  act(software,'0','Press 0 for the main menu','gotomain','Back to main menu');
+  act(software,'9','Press 9 to hear these options again','repeat','Repeat menu');
+  act(support,'8','Press 8 for the previous menu','gotoprev','Back to previous');
+  act(support,'0','Press 0 to return to the main menu','gotomain','Back to main menu');
+  act(support,'9','Press 9 to hear these options again','repeat','Repeat menu');
+
+  // Account menu: audio prompt, a third level, an extension and a SIP trunk
+  // Not answered path, plus voicemail with an audio greeting.
+  store[account].menuMode='audio';
+  store[account].menuFile='aud_003';
+  const plans=sub(account,'1','Plans and pricing','','Plans menu');
+  const acctAgent=act(account,'2','Account manager','agent','Account manager',{agentId:'ag_01'},'Connecting you to your account manager.');
+  const overflow=wireNa(acctAgent,'siptrunk','Overflow trunk',{trunkId:'tr_02'});
+  wireNa(overflow,'voicemail','Overflow voicemail',{msg:newMsg('Our account team is unavailable. Please leave a message.')});
+  act(account,'8','Previous menu','gotoprev','Back to previous');
+  act(account,'0','Main menu','gotomain','Back to main menu');
+  act(account,'9','Repeat','repeat','Repeat menu');
+
+  const planSales=act(plans,'1','Press 1 to talk to sales about plans','queue','Plans sales',{queueId:'gr_01'},'Connecting you to sales.');
+  wireNa(planSales,'voicemail','Plans voicemail',{msg:audioMsg('aud_005')});
+  // Plans -> Enterprise (L4) -> Contracts (L5)
+  const enterprise=sub(plans,'2','Press 2 for enterprise plans','','Enterprise menu');
+  const entSales=act(enterprise,'1','Press 1 for enterprise sales','agent','Enterprise sales',{agentId:'ag_01'},'Connecting you to enterprise sales.');
+  wireNa(entSales,'voicemail','Enterprise voicemail',{msg:newMsg('Our enterprise team is unavailable. Please leave a message.')});
+  const contracts=subMsg(enterprise,'2','Press 2 for contracts','Contracts and renewals.','Contracts menu');
+  act(enterprise,'8','Press 8 for the previous menu','gotoprev','Back to previous');
+  act(enterprise,'0','Press 0 for the main menu','gotomain','Back to main menu');
+  act(enterprise,'9','Press 9 to hear these options again','repeat','Repeat menu');
+  const renewals=act(contracts,'1','Press 1 for renewals','siptrunk','Renewals trunk',{trunkId:'tr_01'},'Connecting you to renewals.');
+  wireNa(renewals,'voicemail','Renewals voicemail',{msg:newMsg('Renewals is closed. Please leave a message.')});
+  act(contracts,'2','Press 2 to speak to legal','forward','Legal line',{fwd:'+1 415 555 0166'});
+  act(contracts,'8','Press 8 for the previous menu','gotoprev','Back to previous');
+  act(contracts,'0','Press 0 for the main menu','gotomain','Back to main menu');
+  act(contracts,'9','Press 9 to hear these options again','repeat','Repeat menu');
+  act(plans,'8','Press 8 for the previous menu','gotoprev','Back to previous');
+  act(plans,'0','Press 0 for the main menu','gotomain','Back to main menu');
+  act(plans,'9','Press 9 to hear these options again','repeat','Repeat menu');
+
+  refreshAllRows();
+  renderCard(FIX.entry);
+  autoLayout();markFallbackWires();
+  toast('Sample IVR loaded','ok');
+}
+
+/* =========================================================================
+   IMPORT — rebuild the canvas from an ivrdata payload (the reverse of toIvrData)
+   ========================================================================= */
+function openImport(){document.getElementById('ivr-impErr').textContent='';document.getElementById('ivr-impBack').classList.add('open');}
+function closeImport(){document.getElementById('ivr-impBack').classList.remove('open');}
+function importFile(inp){
+  const f=inp.files&&inp.files[0];if(!f)return;
+  const r=new FileReader();
+  r.onload=()=>{document.getElementById('ivr-impText').value=r.result;};
+  r.readAsText(f);
+}
+function runImport(){
+  const errEl=document.getElementById('ivr-impErr');
+  let data;
+  try{data=JSON.parse(document.getElementById('ivr-impText').value);}
+  catch(e){errEl.textContent='Not valid JSON: '+e.message;return;}
+  try{
+    const msg=importIvr(data);
+    if(msg===false)return; // user declined the replace prompt
+    closeImport();
+    toast('Imported. Press Save to validate.','ok');
+  }catch(e){errEl.textContent=e.message;}
+}
+const ACTION_TO_TYPE={ivr:'dtmf',agent:'agent',extension:'extension',forwardnumber:'forward',elasticsiptrunk:'siptrunk',
+  repeatcurrentmenu:'repeat',gotoprev:'gotoprev',gotomain:'gotomain',hangup:'hangup'};
+function msgIn(o){
+  if(!o)return newMsg('');
+  return{mode:o.mode==='audio'?'audio':'text',text:o.message||'',file:o.audioId||'',
+    lang:o.audioLanguage||'en-US',voice:o.audioVoice||'2'};
+}
+const msgHasContent=m=>!!m&&(m.mode==='audio'?!!m.file:!!(m.text||'').trim());
+function handlerIn(o){
+  const h=newHandler();if(!o)return h;
+  h.name=o.name||h.name;h.action=o.actionType||'voicemail';
+  h.fwd=o.forwardNumber||'';h.trunkId=o.sipTrunkId||'';
+  h.subId=o.agentId||o.groupId||'';h.subFallback=o.fallbackActionType||'voicemail';
+  h.msg=o.message?msgIn(o.message):newMsg('');
+  return h;
+}
+function importIvr(data){
+  const ivr=data&&data.ivr?data.ivr:data;
+  if(!ivr||typeof ivr!=='object'||!ivr['0']||!Array.isArray(ivr['0'].menus))
+    throw new Error('Expected an ivrdata payload with a main menu under the "0" key.');
+
+  const userNodes=Object.keys(graph()).filter(id=>!FIXED.includes(typeOf(id)));
+  const r=rootMenu();
+  if((userNodes.length>1||(r&&store[r].keyData.length))&&!confirm('Replace the current flow with the imported IVR?'))return false;
+  closeInsp();
+  Object.keys(collapsedKeys).forEach(k=>delete collapsedKeys[k]);
+  userNodes.forEach(id=>{editor.removeNodeId('node-'+id);delete store[id];});
+
+  setIvrName(ivr.name||'');
+  if(ivr.invalidSelection)ivrCfg.invalid=msgIn(ivr.invalidSelection);
+  if(ivr.noSelection)ivrCfg.noinput=msgIn(ivr.noSelection);
+  ivrCfg.handler=handlerIn(ivr.callActionHandler);
+  renderCard(FIX.entry);
+
+  const link=(from,to,port)=>editor.addConnection(from,to,port||'output_1','input_1');
+  const mk=(type,name,fields)=>{
+    const n=addNode(type,0,0);
+    if(name)nameNode(n,name);
+    Object.assign(store[n],fields||{});
+    if(type==='voicemail'||type==='hangup'||type==='message'||HAS_WELCOME.includes(type))renderPrompt(n);
+    return n;
+  };
+  // The Not answered chain hanging off a routing node.
+  const buildNa=(src,h)=>{
+    if(!h)return;
+    const a=h.actionType;
+    if(a==='voicemail'||a==='hangup'){
+      link(src,mk(a,h.name,{msg:msgIn(h.message)}));
+    }else if(a==='forward'){
+      link(src,mk('forward',h.name,{fwd:h.forwardNumber||''}));
+    }else if(a==='siptrunk'){
+      const t=mk('siptrunk',h.name,{trunkId:h.sipTrunkId||''});
+      link(src,t);
+      // The payload has no step after a fallback trunk; the builder asks for one.
+      link(t,mk('voicemail','Voicemail',{}));
+    }else if(a==='subagent'){
+      const isGroup=!!h.groupId;
+      const sub=mk(isGroup?'queue':'agent',h.name,isGroup?{queueId:h.groupId}:{agentId:h.agentId||''});
+      link(src,sub);
+      const fb=h.fallbackActionType==='hangup'?'hangup':'voicemail';
+      link(sub,mk(fb,null,{msg:msgIn(h.message)}));
+    }
+  };
+  const build=(path,menuId)=>{
+    const lvl=ivr[path];if(!lvl)return;
+    store[menuId].menuMode=lvl.menuType==='audio'?'audio':'text';
+    store[menuId].menuFile=lvl.menuFile||'';
+    (lvl.menus||[]).forEach(m=>{
+      if(!addKey(menuId,String(m.key),m.name||''))return;
+      const kd=store[menuId].keyData,d=kd[kd.length-1];
+      if(m.audioLanguage)d.lang=m.audioLanguage;
+      if(m.audioVoice)d.voice=m.audioVoice;
+      const port='output_'+kd.length;
+      let type=ACTION_TO_TYPE[m.actionType];
+      if(!type)throw new Error(`Unknown actionType "${m.actionType}" on key ${m.key} (menu ${path}).`);
+      if(type==='agent'&&m.groupId)type='queue';
+      const wm=m.welcomeMessage?msgIn(m.welcomeMessage):null;
+      if(type==='dtmf'){
+        const sub=addNode('dtmf',0,0);removeKey(sub,0);
+        if(msgHasContent(wm)){
+          const w=mk('message',null,{wel:wm});
+          link(menuId,w,port);link(w,sub);
+        }else link(menuId,sub,port);
+        build(path+m.key,sub);
+        return;
+      }
+      const fields={};
+      if(type==='agent')fields.agentId=m.agentId||'';
+      if(type==='queue')fields.queueId=m.groupId||'';
+      if(type==='extension')fields.digits=Number(m.collectDigits)||3;
+      if(type==='forward')fields.fwd=m.forwardNumber||'';
+      if(type==='siptrunk')fields.trunkId=m.sipTrunkId||'';
+      if(HAS_WELCOME.includes(type)&&wm)fields.wel=wm;
+      if(type==='hangup'&&wm)fields.msg=wm;
+      const n=mk(type,null,fields);
+      if(HAS_WELCOME.includes(type))renderPrompt(n);
+      link(menuId,n,port);
+      if(HAS_HANDLER.includes(type))buildNa(n,m.callActionHandler);
+    });
+  };
+  const main=addNode('dtmf',0,0);removeKey(main,0);
+  link(FIX.entry,main);
+  build('0',main);
+
+  refreshAllRows();renderCard(FIX.entry);autoLayout();markFallbackWires();
+}
+
+/* =========================================================================
+   MOUNT — the panels the editor needs, and the public API
+   ========================================================================= */
+function getIvrName(){return nameInput?nameInput.value:ivrNameVal;}
+function setIvrName(v){ivrNameVal=v||'';if(nameInput){nameInput.value=ivrNameVal;nameInput.classList.remove('has-error');}}
+
+const PALETTE_HTML=`<div class="palette">
+  <p class="pt">IVR Flow</p>
+  <div class="drag" draggable="true" data-node="dtmf"><span class="dot" style="background:var(--zv-blue)"></span> DTMF Menu</div>
+  <p class="pt sec">Message</p>
+  <div class="drag" draggable="true" data-node="message"><span class="dot" style="background:var(--zv-gray-dark)"></span> Message</div>
+  <p class="pt sec">Call Routing</p>
+  <div class="drag" draggable="true" data-node="agent"><span class="dot" style="background:var(--zv-teal)"></span> Agent</div>
+  <div class="drag" draggable="true" data-node="queue"><span class="dot" style="background:var(--zv-teal)"></span> Queue</div>
+  <div class="drag" draggable="true" data-node="extension"><span class="dot" style="background:var(--zv-teal)"></span> Extension</div>
+  <div class="drag" draggable="true" data-node="forward"><span class="dot" style="background:var(--zv-teal)"></span> Forward Number</div>
+  <div class="drag" draggable="true" data-node="siptrunk"><span class="dot" style="background:var(--zv-teal)"></span> Elastic SIP Trunk</div>
+  <p class="pt sec">If not answered</p>
+  <div class="drag" draggable="true" data-node="voicemail"><span class="dot" style="background:var(--zv-orange)"></span> Voicemail</div>
+  <div class="drag" draggable="true" data-node="hangup"><span class="dot" style="background:var(--zv-orange)"></span> Hangup</div>
+  <p class="pt sec">Menu Navigation</p>
+  <div class="drag" draggable="true" data-node="gotoprev"><span class="dot" style="background:var(--zv-yellow)"></span> Go to Previous</div>
+  <div class="drag" draggable="true" data-node="gotomain"><span class="dot" style="background:var(--zv-yellow)"></span> Go to Main</div>
+  <div class="drag" draggable="true" data-node="repeat"><span class="dot" style="background:var(--zv-yellow)"></span> Repeat Menu</div>
+</div>`;
+
+const HELP_HTML=`<button class="helpbtn" title="Tips" onclick="DrawflowIVR.h.toggleHelp(event)">?</button>
+<div class="helppop" id="ivr-helpPop">Wire Not answered to Voicemail, Hangup, or another Agent. After a not-answered agent, only Voicemail or Hangup can follow. Right-click a wire to remove it.</div>`;
+
+const INSP_HTML=`<aside class="insp" id="ivr-insp">
+  <div class="ih"><span id="ivr-iBadge" style="width:24px;height:24px;border-radius:6px;background:var(--zv-blue-lighter);color:var(--zv-accent);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600">#</span><b id="ivr-iTitle">Edit</b><button class="x" onclick="DrawflowIVR.h.requestClose()">&times;</button></div>
+  <div class="ic2" id="ivr-iBody"></div>
+  <div class="ift" id="ivr-iFoot"></div>
+</aside>`;
+
+const BODY_HTML=`<div class="drawer" id="ivr-drawer"><div class="dh"><span id="ivr-drawerTitle">ivrdata</span><span style="flex:1"></span><button onclick="document.getElementById('ivr-drawer').classList.remove('open')">close</button></div><pre id="ivr-out"></pre></div>
+<div class="impback" id="ivr-impBack"><div class="impbox" role="dialog" aria-modal="true" aria-labelledby="ivr-impTitle">
+  <div class="mhdr"><h3 id="ivr-impTitle">Import ivrdata JSON</h3><button type="button" class="mx" onclick="DrawflowIVR.h.closeImport()" aria-label="Close">&times;</button></div>
+  <div class="mbody">
+    <p>Paste the payload that Save produces (with or without the outer <code>ivr</code> key), or choose a .json file. The canvas is rebuilt from it.</p>
+    <textarea id="ivr-impText" spellcheck="false" placeholder='{"ivr":{"name":"My IVR","0":{"menuType":"text","menus":[...]}}}'></textarea>
+    <div class="imperr" id="ivr-impErr"></div>
+    <input type="file" id="ivr-impFile" accept=".json,application/json" onchange="DrawflowIVR.h.importFile(this)">
+  </div>
+  <div class="mfoot">
+    <button onclick="document.getElementById('ivr-impText').value=JSON.stringify(DrawflowIVR.h.toIvrData(),null,2)">Fill from current canvas</button>
+    <span style="flex:1"></span>
+    <button onclick="DrawflowIVR.h.closeImport()">Cancel</button>
+    <button class="primary" onclick="DrawflowIVR.h.runImport()">Import</button>
+  </div>
+</div></div>
+<div class="toast" id="ivr-toast"></div>`;
+
+// Back to a blank IVR: only Incoming call, default messages, no name. No prompt.
+function resetIvr(){
+  closeInsp();clearErrors();
+  Object.keys(collapsedKeys).forEach(k=>delete collapsedKeys[k]);
+  Object.keys(graph()).filter(id=>!FIXED.includes(typeOf(id))).forEach(id=>{editor.removeNodeId('node-'+id);delete store[id];});
+  setIvrName('');
+  ivrCfg.invalid=newMsg('Sorry, that is not a valid option.');
+  ivrCfg.noinput=newMsg('Sorry, I did not get your selection.');
+  ivrCfg.handler=newHandler();
+  store[FIX.entry].wel=newMsg(DEFAULT_GREETING);renderCard(FIX.entry);
+  setPos(FIX.entry,80,80);setView(0,0,1);
+  refreshAllRows();
+}
+
+function replaceList(list,items){if(Array.isArray(items)){list.length=0;list.push(...items);}}
+
+/* opts:
+     palette      element to fill with the draggable node list (optional)
+     panelHost    element the edit panel overlays; defaults to the canvas parent
+     nameInput    <input> holding the IVR name (optional; otherwise kept internally)
+     onSave(data) called with the ivrdata payload when saveIvr() passes validation;
+                  without it the payload is shown in a drawer
+     agents, trunks, audioLibrary, numberCountry   replace the sample lookup data
+     data         ivrdata payload to load right away */
+function init(ed,opts){
+  if(editor)throw new Error('DrawflowIVR is already attached to an editor.');
+  if(!ed||!ed.container)throw new Error('DrawflowIVR.init expects a Drawflow editor.');
+  opts=opts||{};
+  editor=ed;cv=ed.container;
+  if(!editor.precanvas)editor.start();
+  editor.reroute=false;
+
+  replaceList(AGENTS,opts.agents);
+  replaceList(TRUNKS,opts.trunks);
+  replaceList(AUDIO_LIB,opts.audioLibrary);
+  if(opts.numberCountry)NUMBER_COUNTRY=opts.numberCountry;
+  saveHook=typeof opts.onSave==='function'?opts.onSave:null;
+  nameInput=opts.nameInput||null;
+  if(nameInput)nameInput.addEventListener('input',()=>nameInput.classList.remove('has-error'));
+
+  cv.classList.add('ivr-ui','drawflow-ivr');
+  cv.insertAdjacentHTML('beforeend',HELP_HTML);
+  cv.addEventListener('drop',drop);
+  cv.addEventListener('dragover',allowDrop);
+
+  const host=opts.panelHost||cv.parentElement;
+  if(getComputedStyle(host).position==='static')host.style.position='relative';
+  const inspWrap=document.createElement('div');
+  inspWrap.className='ivr-ui';inspWrap.style.display='contents';inspWrap.innerHTML=INSP_HTML;
+  host.appendChild(inspWrap);
+
+  uiRoot=document.createElement('div');
+  uiRoot.className='ivr-ui';uiRoot.innerHTML=BODY_HTML;
+  document.body.appendChild(uiRoot);
+
+  if(opts.palette){
+    opts.palette.classList.add('ivr-ui');
+    opts.palette.innerHTML=PALETTE_HTML;
+    opts.palette.addEventListener('click',paletteClick);
+    opts.palette.addEventListener('dragstart',drag);
+  }
+
+  binds.forEach(fn=>fn());
+  initFixed();
+  refreshPalette();
+  if(opts.data)importIvr(opts.data);
+  return api;
+}
+
+const api={
+  init,
+  importIvr,
+  reset:resetIvr,
+  toIvrData,
+  saveIvr,
+  validate:validateTree,
+  loadSample,
+  autoLayout,
+  fitView,
+  openImport,
+  closeInspector:closeInsp,
+  getName:getIvrName,
+  setName:setIvrName,
+  get editor(){return editor;},
+  // targets of the inline handlers in the generated node and panel HTML
+  h:{addKeyFromInsp,cancelEdit,closeImport,closeKebab,dupNode,ftAddKey,importFile,openFixFromMenu,openInsp,
+    removeKeyFromInsp,removeNode,requestClose,runImport,saveEdit,setField,setKeyAction,setKeyDigit,setKeyField,
+    setMenuMode,setMenuFile,setName,showKebab,toggleBranch,toggleHelp,toggleKey,setWel,setNodeMsg,setFixMsg,
+    setHN,setHNMsg,toIvrData}
+};
+global.DrawflowIVR=api;
+})(typeof window!=='undefined'?window:this);
