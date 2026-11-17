@@ -366,4 +366,18 @@ body.dm,body.bluetheme,body.low-cont-dm{--zv-blue-lighter:color-mix(in srgb,var(
 :where(.ivr-shell) > .body > *{min-width:0;min-height:0}
 :where(.ivr-shell) > .body .palette{height:100%;padding:12px 10px;overflow:auto}
 :where(.ivr-shell) > .body .drawflow-ivr{width:100%;height:100%}
+/* remote picker: the add-on fetches paged API results into the edit panel */
+:where(.ivr-ui) select.rpick-native{display:none}
+:where(.ivr-ui) .rpick{position:relative}
+:where(.ivr-ui) .rpick-val{width:100%;height:32px;padding:0 28px 0 10px;text-align:left;font-size:var(--zv-font-size13);border-radius:var(--zvw-br3);background:var(--zv-primary);color:var(--zv-primary-font);border:1px solid var(--zv-shade-dark);cursor:pointer;position:relative}
+:where(.ivr-ui) .rpick-val.is-empty{color:var(--zv-primary-font-light)}
+:where(.ivr-ui) .rpick-val::after{content:'';position:absolute;right:10px;top:50%;width:6px;height:6px;border-right:1.5px solid var(--zv-gray-dark);border-bottom:1.5px solid var(--zv-gray-dark);transform:translateY(-70%) rotate(45deg)}
+:where(.ivr-ui) .rpick.open .rpick-val{border-color:var(--zv-blue)}
+:where(.ivr-ui) .rpick-pop{position:fixed;z-index:30;background:var(--zv-primary);border:1px solid var(--zv-shade-dark);border-radius:var(--zvw-br3);box-shadow:0 8px 24px var(--zv-popup-color3);padding:6px;display:flex;flex-direction:column;gap:6px}
+:where(.ivr-ui) .rpick-q{height:32px;padding:7px 10px;font-size:var(--zv-font-size13);border-radius:var(--zvw-br3);border:1px solid var(--zv-shade-dark);background:var(--zv-primary);color:var(--zv-primary-font)}
+:where(.ivr-ui) .rpick-list{max-height:180px;overflow:auto;display:flex;flex-direction:column}
+:where(.ivr-ui) .rpick-opt{width:100%;text-align:left;border:0;background:transparent;color:var(--zv-primary-font);border-radius:6px;padding:6px 8px;font-size:var(--zv-font-size13);cursor:pointer}
+:where(.ivr-ui) .rpick-opt:hover,:where(.ivr-ui) .rpick-opt.on{background:var(--zv-secondary-lighter)}
+:where(.ivr-ui) .rpick-msg{font-size:var(--zv-font-size12);color:var(--zv-primary-font-light2);padding:2px 8px}
+:where(.ivr-ui) .rpick-msg:empty{display:none}
 @media (prefers-reduced-motion:reduce){:where(.ivr-ui) .impbox,:where(.ivr-ui) .impback{animation:none}:where(.ivr-ui) .nd .hd .mtg svg,:where(.ivr-ui) .menu .row .ktg svg{transition:none}:where(.ivr-ui),:where(.ivr-ui) *{transition-duration:.01s!important}}

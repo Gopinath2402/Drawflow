@@ -62,7 +62,7 @@ const NA_NESTED = ['voicemail','hangup'];
 const NA_ENDS = ['voicemail','hangup'];
 
 function newMsg(text){return{mode:'text',text:text||'',file:'',lang:'en-US',voice:'2'}}
-function newHandler(){return{name:HANDLER_DEFAULT_NAME,action:'voicemail',msg:newMsg('Please leave a message after the tone.'),fwd:'',subId:'',subFallback:'voicemail',trunkId:''}}
+function newHandler(){return{name:HANDLER_DEFAULT_NAME,action:'voicemail',msg:newMsg('Please leave a message after the tone.'),fwd:'',subId:'',subType:'',subFallback:'voicemail',trunkId:''}}
 
 // IVR-level settings: what the caller hears on a wrong key or on no key at
 // all, plus the handler that answers both. In the product these live in the
@@ -82,6 +82,7 @@ const PHONE_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="current
    EDITOR SETUP
    ========================================================================= */
 let cv = null, editor = null, uiRoot = null, nameInput = null, ivrNameVal = '', saveHook = null;
+let panelHook = null, panelCleanup = null, getAgentsHook = null, dataSources = null, pickCleanup = null;
 const store = {};
 const FIX = {}; // ids of the nodes that always exist
 
@@ -734,8 +735,12 @@ function showKebab(e){
 let curInspId=null;
 
 function selHtml(dataField,onchange,options,current,placeholder,locked){
-  return `<select data-field="${dataField}" ${locked?'disabled':''} onchange="DrawflowIVR.h.${onchange}"><option value="">${placeholder}</option>`+
-    options.map(o=>`<option value="${o.id}" ${current===o.id?'selected':''}>${escapeHtml(o.name)}</option>`).join('')+`</select>`;
+  // A saved id missing from the loaded list stays selected so saving does not drop it.
+  const cur=current==null?'':String(current);
+  const missing=cur&&!options.some(o=>String(o.id)===cur)
+    ?`<option value="${escapeHtml(cur)}" selected>Unknown (${escapeHtml(cur)})</option>`:'';
+  return `<select data-field="${dataField}" ${locked?'disabled':''} onchange="DrawflowIVR.h.${onchange}"><option value="">${placeholder}</option>`+missing+
+    options.map(o=>`<option value="${escapeHtml(o.id)}" ${cur===String(o.id)?'selected':''}>${escapeHtml(o.name)}</option>`).join('')+`</select>`;
 }
 function langVoiceRow(setter,id,m,locked){
   const dis=locked?' disabled':'';
@@ -883,19 +888,193 @@ function openInsp(id){
 
   showInsp(id,type,html);
 }
+function runPanelCleanup(){
+  if(pickCleanup){const fn=pickCleanup;pickCleanup=null;try{fn();}catch(e){console.error(e);}}
+  const fn=panelCleanup;panelCleanup=null;
+  if(typeof fn==='function'){try{fn();}catch(e){console.error(e);}}
+}
 function showInsp(id,type,html){
-  document.getElementById('ivr-iBody').innerHTML=html;
+  runPanelCleanup();
+  const body=document.getElementById('ivr-iBody');
+  body.innerHTML=html;
   const rm=FIXED.includes(type)||type==='invalid'||type==='noinput'?'':`<button class="rm" onclick="DrawflowIVR.h.removeNode(${id})">Remove</button>`;
   document.getElementById('ivr-iFoot').innerHTML=
     `<button class="primary" onclick="DrawflowIVR.h.saveEdit()">Save</button><button onclick="DrawflowIVR.h.cancelEdit()">Cancel</button>`+
     `<span class="dirty" id="ivr-iDirty"></span><span style="flex:1"></span>${rm}`;
   document.getElementById('ivr-insp').classList.add('open');
   updateDirty();
+  if(panelHook){
+    try{panelCleanup=panelHook(body,{nodeId:String(id),nodeType:type,addAgents});}
+    catch(e){console.error(e);}
+  }
+  mountRemotePickers(body);
   if(inspFocusWel){
     inspFocusWel=false;
     const el=document.querySelector('#ivr-iBody [data-field="welText"], #ivr-iBody [data-field="welFile"]');
     if(el){el.focus();el.scrollIntoView({block:'nearest'});}
   }
+}
+
+/* ---- remote pickers -------------------------------------------------------
+   Same idea as a datasource-backed select: the add-on calls the API.
+   A source is { URL, type, queryParam, success, error, paginated, search, dataMapping, delay }.
+   Each request gets { query, pages, ids }. success(response, params) returns { results, more }.
+   pages starts at 1. more:true makes the list load the next page on scroll. */
+function sourceSpec(field){
+  const ds=dataSources;if(!ds)return null;
+  if(field==='agentId'&&ds.agents)return{sources:[{src:ds.agents,type:'agent'}]};
+  if(field==='queueId'&&ds.queues)return{sources:[{src:ds.queues,type:'group'}]};
+  if((field==='trunkId'||field==='hTrunkId')&&ds.trunks)return{sources:[{src:ds.trunks}]};
+  if(/File$/.test(field)&&ds.audio)return{sources:[{src:ds.audio}]};
+  if(field==='hSubId'){
+    if(ds.subagents)return{sources:[{src:ds.subagents}]};
+    const sources=[];
+    if(ds.agents)sources.push({src:ds.agents,type:'agent'});
+    if(ds.queues)sources.push({src:ds.queues,type:'group'});
+    if(sources.length)return{sources};
+  }
+  return null;
+}
+function mapSourceItems(src,results,fallbackType){
+  const m=src.dataMapping||{},idKey=m.value||'id',textKey=m.text||'name',typeKey=m.type||'type';
+  return (results||[]).map(raw=>{
+    const id=raw[idKey]!=null?raw[idKey]:raw.id;
+    const name=raw[textKey]!=null?raw[textKey]:(raw.name!=null?raw.name:id);
+    let type=raw[typeKey];
+    if(type==='queue')type='group';
+    if(type!=='agent'&&type!=='group')type=fallbackType||'';
+    return{id:String(id),name:String(name),type};
+  }).filter(x=>x.id);
+}
+function loadSource(src,params,signal){
+  const done=data=>{
+    let results,more;
+    if(typeof src.success==='function'){const o=src.success(data,params)||{};results=o.results||[];more=!!o.more;}
+    else if(Array.isArray(data)){results=data;more=false;}
+    else{results=data.results||data.items||data.data||[];more=!!(data.more!=null?data.more:data.hasMore);}
+    return{results,more};
+  };
+  const fail=err=>{if(typeof src.error==='function')try{src.error(err,params);}catch(e){console.error(e);}throw err;};
+  if(typeof src.search==='function')return Promise.resolve(src.search(params)).then(done,fail);
+  let url=typeof src.URL==='function'?src.URL(params):src.URL;
+  if(!url)return Promise.resolve({results:[],more:false});
+  const method=(src.type||'GET').toUpperCase();
+  const qp=typeof src.queryParam==='function'?src.queryParam(params)||{}:(src.queryParam||{});
+  const headers=Object.assign({Accept:'application/json'},src.headers||{});
+  const req={method,headers,signal,credentials:src.credentials||'same-origin'};
+  if(method==='GET'){
+    const usp=new URLSearchParams();
+    Object.entries(qp).forEach(([k,v])=>{if(v==null||v==='')return;usp.append(k,Array.isArray(v)?v.join(','):v);});
+    const q=usp.toString();
+    if(q)url+=(url.includes('?')?'&':'?')+q;
+  }else{headers['Content-Type']='application/json';req.body=JSON.stringify(qp);}
+  return fetch(url,req).then(res=>{if(!res.ok)throw new Error('Request failed ('+res.status+')');return res.json();}).then(done,fail);
+}
+function querySources(spec,params,signal){
+  return Promise.all(spec.sources.map(s=>loadSource(s.src,params,signal).then(r=>({
+    results:mapSourceItems(s.src,r.results,s.type),more:r.more
+  })))).then(parts=>({
+    results:parts.reduce((a,p)=>a.concat(p.results),[]),
+    more:parts.some(p=>p.more)
+  }));
+}
+function mountRemotePickers(body){
+  if(!dataSources)return;
+  const picks=[];
+  body.querySelectorAll('select[data-field]').forEach(sel=>{
+    const spec=sourceSpec(sel.dataset.field);if(!spec)return;
+    sel.classList.add('rpick-native');
+    const root=document.createElement('div');root.className='rpick';
+    const btn=document.createElement('button');btn.type='button';btn.className='rpick-val';
+    const pop=document.createElement('div');pop.className='rpick-pop';pop.hidden=true;
+    const input=document.createElement('input');input.className='rpick-q';input.placeholder='Search';input.setAttribute('aria-label','Search');
+    const list=document.createElement('div');list.className='rpick-list';
+    const msg=document.createElement('div');msg.className='rpick-msg';
+    pop.append(input,list,msg);
+    root.append(btn,pop);
+    sel.insertAdjacentElement('afterend',root);
+    const st={query:'',page:1,more:false,loading:false,items:[],abort:null,timer:null,open:false};
+    const label=()=>{
+      const id=sel.value;
+      if(!id){btn.textContent=sel.options[0]?sel.options[0].textContent:'Select';btn.classList.add('is-empty');return;}
+      btn.classList.remove('is-empty');
+      const known=st.items.find(x=>x.id===id)||AGENTS.find(x=>x.id===id)||TRUNKS.find(x=>x.id===id)||AUDIO_LIB.find(x=>x.id===id);
+      const opt=[...sel.options].find(o=>o.value===id);
+      btn.textContent=known?known.name:(opt&&!opt.textContent.startsWith('Unknown')?opt.textContent:'Unknown ('+id+')');
+    };
+    const place=()=>{
+      const r=btn.getBoundingClientRect();
+      pop.style.left=r.left+'px';pop.style.width=r.width+'px';pop.style.bottom='auto';pop.style.top=(r.bottom+4)+'px';
+    };
+    const paint=()=>{
+      const top=list.scrollTop;
+      list.innerHTML=st.items.map(it=>`<button type="button" class="rpick-opt${it.id===sel.value?' on':''}" data-id="${escapeHtml(it.id)}">${escapeHtml(it.name)}</button>`).join('');
+      list.scrollTop=top;
+      msg.textContent=st.loading?'Loading…':(!st.items.length?'No results':'');
+    };
+    const choose=it=>{
+      let opt=[...sel.options].find(o=>o.value===it.id);
+      if(!opt){opt=document.createElement('option');opt.value=it.id;sel.appendChild(opt);}
+      opt.textContent=it.name;
+      sel.value=it.id;
+      if(it.type)addAgents([it]);
+      sel.dispatchEvent(new Event('change',{bubbles:true}));
+      close();
+    };
+    const fetchPage=(reset)=>{
+      if(st.abort)st.abort.abort();
+      const page=reset?1:st.page+1;
+      st.abort=new AbortController();
+      st.loading=true;if(reset)st.items=[];paint();
+      querySources(spec,{query:st.query,pages:page,ids:null},st.abort.signal).then(r=>{
+        const seen=new Set(st.items.map(x=>x.id));
+        r.results.forEach(it=>{if(!seen.has(it.id)){seen.add(it.id);st.items.push(it);}});
+        st.page=page;st.more=r.more;st.loading=false;paint();label();
+      }).catch(err=>{
+        if(err.name==='AbortError')return;
+        st.loading=false;st.more=false;msg.textContent='Could not load results';
+      });
+    };
+    const open=()=>{
+      picks.forEach(p=>p!==api&&p.close());
+      st.open=true;pop.hidden=false;root.classList.add('open');place();input.value=st.query;input.focus();
+      if(!st.items.length)fetchPage(true);
+    };
+    const close=()=>{st.open=false;pop.hidden=true;root.classList.remove('open');if(st.abort)st.abort.abort();};
+    const api={close};
+    btn.addEventListener('click',()=>st.open?close():open());
+    input.addEventListener('input',()=>{
+      st.query=input.value;clearTimeout(st.timer);
+      st.timer=setTimeout(()=>fetchPage(true),spec.sources[0].src.delay||250);
+    });
+    input.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();close();btn.focus();}});
+    list.addEventListener('click',e=>{const b=e.target.closest('.rpick-opt');if(!b)return;choose(st.items.find(x=>x.id===b.dataset.id));});
+    list.addEventListener('scroll',()=>{
+      if(!st.more||st.loading)return;
+      if(list.scrollTop+list.clientHeight>=list.scrollHeight-24)fetchPage(false);
+    });
+    picks.push(api);label();
+  });
+  if(!picks.length)return;
+  const onDoc=e=>{if(!e.target.closest('.rpick'))picks.forEach(p=>p.close());};
+  const reposition=()=>body.querySelectorAll('.rpick.open .rpick-val').forEach(btn=>btn.dispatchEvent(new Event('rpick-place')));
+  body.querySelectorAll('.rpick').forEach(root=>{
+    const btn=root.querySelector('.rpick-val');
+    btn.addEventListener('rpick-place',()=>{
+      const pop=root.querySelector('.rpick-pop'),r=btn.getBoundingClientRect();
+      pop.style.left=r.left+'px';pop.style.width=r.width+'px';pop.style.top=(r.bottom+4)+'px';
+    });
+  });
+  document.addEventListener('mousedown',onDoc,true);
+  const scroller=body.closest('.ic2')||body;
+  scroller.addEventListener('scroll',reposition);
+  window.addEventListener('resize',reposition);
+  pickCleanup=()=>{
+    document.removeEventListener('mousedown',onDoc,true);
+    scroller.removeEventListener('scroll',reposition);
+    window.removeEventListener('resize',reposition);
+    picks.forEach(p=>p.close());
+  };
 }
 
 /* ---- draft: panel edits apply live, but Cancel puts them back ---------- */
@@ -1024,7 +1203,7 @@ function handlerMsgLabel(h){
 }
 
 /* ---- inspector setters ------------------------------------------------- */
-function closeInsp(){document.getElementById('ivr-insp').classList.remove('open');curInspId=null;draft=null;}
+function closeInsp(){runPanelCleanup();document.getElementById('ivr-insp').classList.remove('open');curInspId=null;draft=null;}
 function setName(id,val){store[id].name=val;const el=document.querySelector('#node-'+id+' .tt');if(el)el.textContent=val||META[typeOf(id)].title;}
 function setField(id,field,val){store[id][field]=val;}
 function setWel(id,field,val){
@@ -1044,7 +1223,10 @@ function setFixMsg(id,field,val){
   if(field==='mode')openInsp(id);
 }
 function setHN(hid,field,val){
-  handlerOfNode(hid)[field]=val;renderHandlerNode(hid);
+  const h=handlerOfNode(hid);
+  h[field]=val;
+  if(field==='subId')h.subType=agentType(val)||'';
+  renderHandlerNode(hid);
   if(field==='name'&&store[hid].owner==='__ivr')refreshAllRows(); // every menu row names the fallback
   if(field==='action'||field==='subFallback')openInsp(hid);
 }
@@ -1622,6 +1804,7 @@ function handlerFrom(id){
       name:ds.name||'Sub-agent',
       action:'subagent',
       subId:dt==='agent'?ds.agentId:ds.queueId,
+      subType:dt==='agent'?'agent':'group',
       subFallback:ft==='hangup'?'hangup':'voicemail',
       msg:(fb&&store[fb]?.msg)||newMsg(''),
       fwd:'',trunkId:''
@@ -1634,9 +1817,9 @@ function handlerOut(h){
   if(h.action==='forward')o.forwardNumber=digitsOf(h.fwd);
   if(h.action==='siptrunk')o.sipTrunkId=h.trunkId||'';
   if(h.action==='subagent'){
-    const a=AGENTS.find(x=>x.id===h.subId);
-    o.agentId=a&&a.type==='agent'?a.id:'';
-    o.groupId=a&&a.type==='group'?a.id:'';
+    const t=h.subType||agentType(h.subId)||(h.subId?'agent':'');
+    o.agentId=t==='agent'?h.subId:'';
+    o.groupId=t==='group'?h.subId:'';
     o.fallbackActionType=h.subFallback;
   }
   if(handlerNeedsMsg(h))o.message=msgOut(h.msg);
@@ -1697,7 +1880,7 @@ function toast(msg,kind){
   t.className='toast show'+(kind?(' '+kind):'');
   clearTimeout(toastT);toastT=setTimeout(()=>t.className='toast',3200);
 }
-function escapeHtml(s){return(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function escapeHtml(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 
 /* =========================================================================
    FIXED NODES
@@ -1886,7 +2069,7 @@ function handlerIn(o){
   const h=newHandler();if(!o)return h;
   h.name=o.name||h.name;h.action=o.actionType||'voicemail';
   h.fwd=o.forwardNumber||'';h.trunkId=o.sipTrunkId||'';
-  h.subId=o.agentId||o.groupId||'';h.subFallback=o.fallbackActionType||'voicemail';
+  h.subId=String(o.agentId||o.groupId||'');h.subType=o.groupId?'group':(o.agentId?'agent':'');h.subFallback=o.fallbackActionType||'voicemail';
   h.msg=o.message?msgIn(o.message):newMsg('');
   return h;
 }
@@ -1931,7 +2114,7 @@ function importIvr(data){
       link(t,mk('voicemail','Voicemail',{}));
     }else if(a==='subagent'){
       const isGroup=!!h.groupId;
-      const sub=mk(isGroup?'queue':'agent',h.name,isGroup?{queueId:h.groupId}:{agentId:h.agentId||''});
+      const sub=mk(isGroup?'queue':'agent',h.name,isGroup?{queueId:String(h.groupId)}:{agentId:String(h.agentId||'')});
       link(src,sub);
       const fb=h.fallbackActionType==='hangup'?'hangup':'voicemail';
       link(sub,mk(fb,null,{msg:msgIn(h.message)}));
@@ -1961,8 +2144,8 @@ function importIvr(data){
         return;
       }
       const fields={};
-      if(type==='agent')fields.agentId=m.agentId||'';
-      if(type==='queue')fields.queueId=m.groupId||'';
+      if(type==='agent')fields.agentId=String(m.agentId||'');
+      if(type==='queue')fields.queueId=String(m.groupId||'');
       if(type==='extension')fields.digits=Number(m.collectDigits)||3;
       if(type==='forward')fields.fwd=m.forwardNumber||'';
       if(type==='siptrunk')fields.trunkId=m.sipTrunkId||'';
@@ -1979,6 +2162,7 @@ function importIvr(data){
   build('0',main);
 
   refreshAllRows();renderCard(FIX.entry);autoLayout();markFallbackWires();
+  resolveAgentNames();
 }
 
 /* =========================================================================
@@ -2048,7 +2232,74 @@ function resetIvr(){
   refreshAllRows();
 }
 
-function replaceList(list,items){if(Array.isArray(items)){list.length=0;list.push(...items);}}
+function replaceList(list,items){if(Array.isArray(items)){list.length=0;list.push(...items.map(x=>({...x,id:String(x.id)})));}}
+
+/* ---- agents and queues --------------------------------------------------
+   AGENTS is a cache: entries with type 'agent' fill the agent pickers and
+   type 'group' the queue pickers. With paged data it only needs the entries
+   loaded so far; ids are kept on the nodes whether or not they are cached. */
+function agentType(id){const a=id&&AGENTS.find(x=>x.id===String(id));return a?a.type:'';}
+function normAgents(items,type){
+  const kind=t=>t==='group'||t==='queue'?'group':'agent';
+  return (items||[]).map(a=>({id:String(a.id),name:a.name!=null?String(a.name):String(a.id),type:kind(a.type||type)}));
+}
+function refreshOpenPanel(){if(curInspId!=null&&graph()[curInspId])openInsp(curInspId);}
+function addAgents(items,type){
+  normAgents(items,type||'agent').forEach(a=>{
+    const i=AGENTS.findIndex(x=>x.id===a.id);
+    if(i>=0)AGENTS[i]=a;else AGENTS.push(a);
+  });
+}
+// agents: a combined list (queues marked type 'group') replaces everything;
+// otherwise agents and queues each replace only their own kind.
+function setLookups(o,keepPanel){
+  o=o||{};
+  if(Array.isArray(o.agents)||Array.isArray(o.queues)){
+    const combined=Array.isArray(o.agents)&&o.agents.some(a=>a.type==='group'||a.type==='queue');
+    let next=AGENTS.slice();
+    if(Array.isArray(o.agents))next=combined?normAgents(o.agents,'agent'):next.filter(a=>a.type!=='agent').concat(normAgents(o.agents,'agent'));
+    if(Array.isArray(o.queues))next=next.filter(a=>a.type!=='group').concat(normAgents(o.queues,'group'));
+    replaceList(AGENTS,next);
+  }
+  replaceList(TRUNKS,o.trunks);
+  replaceList(AUDIO_LIB,o.audioLibrary);
+  if(o.numberCountry)NUMBER_COUNTRY=o.numberCountry;
+  if(!keepPanel)refreshOpenPanel();
+}
+// After an import, ask the host for the names of agent and queue ids that are not cached yet.
+function missingAgentIds(){
+  const agentIds=new Set(),queueIds=new Set();
+  const addH=h=>{if(h&&h.action==='subagent'&&h.subId)(h.subType==='group'?queueIds:agentIds).add(String(h.subId));};
+  Object.keys(store).forEach(id=>{
+    const s=store[id];
+    if(s.agentId)agentIds.add(String(s.agentId));
+    if(s.queueId)queueIds.add(String(s.queueId));
+    addH(s.handler);
+  });
+  addH(ivrCfg.handler);
+  return{agentIds:[...agentIds].filter(id=>!agentType(id)),queueIds:[...queueIds].filter(id=>!agentType(id))};
+}
+function resolveAgentNames(){
+  const want=missingAgentIds();
+  if(!want.agentIds.length&&!want.queueIds.length)return;
+  const apply=items=>{
+    if(!Array.isArray(items)||!items.length)return;
+    addAgents(items.map(a=>({...a,type:a.type||(want.queueIds.includes(String(a.id))?'group':'agent')})));
+    refreshOpenPanel();
+  };
+  if(getAgentsHook){
+    Promise.resolve(getAgentsHook(want)).then(apply).catch(e=>console.error('DrawflowIVR getAgents failed:',e));
+    return;
+  }
+  if(!dataSources)return;
+  const jobs=[];
+  if(want.agentIds.length&&dataSources.agents)
+    jobs.push(loadSource(dataSources.agents,{query:'',pages:1,ids:want.agentIds}).then(r=>mapSourceItems(dataSources.agents,r.results,'agent')));
+  if(want.queueIds.length&&dataSources.queues)
+    jobs.push(loadSource(dataSources.queues,{query:'',pages:1,ids:want.queueIds}).then(r=>mapSourceItems(dataSources.queues,r.results,'group')));
+  if(!jobs.length)return;
+  Promise.all(jobs).then(parts=>apply(parts.reduce((a,p)=>a.concat(p),[]))).catch(e=>console.error('DrawflowIVR dataSource lookup failed:',e));
+}
 
 /* opts:
      palette      element to fill with the draggable node list (optional)
@@ -2056,7 +2307,34 @@ function replaceList(list,items){if(Array.isArray(items)){list.length=0;list.pus
      nameInput    <input> holding the IVR name (optional; otherwise kept internally)
      onSave(data) called with the ivrdata payload when saveIvr() passes validation;
                   without it the payload is shown in a drawer
-     agents, trunks, audioLibrary, numberCountry   replace the sample lookup data
+     agents, queues, trunks, audioLibrary, numberCountry
+                  replace the sample lookup data; items are {id, name}. agents may
+                  also be one combined list with queues marked type:'group'
+     dataSource    the add-on calls these APIs itself (search, paging, name lookup).
+                  Keys: agents, queues, subagents, trunks, audio. Each value:
+                    URL        string or function(params) -> url
+                    type       'GET' (default) or 'POST'
+                    queryParam(params) -> object sent as the query string or body.
+                               params is { query, pages, ids }. pages starts at 1.
+                               ids is set only when resolving names already saved
+                               in an IVR; otherwise it is null
+                    success(response, params) -> { results:[{id,name,type?}], more }
+                               more:true makes the list request the next page
+                    search(params) -> Promise  instead of URL, when the app
+                               already has its own request
+                    dataMapping  { value:'id', text:'name' } when results use
+                               other field names
+                    delay      search debounce in ms (default 250)
+                    error(err, params)
+     getAgents({agentIds, queueIds})
+                  returns (or resolves to) [{id, name, type?}] for ids in an
+                  imported IVR that are not loaded yet. Used when dataSource
+                  is not set
+     onPanelRender(panelEl, {nodeId, nodeType, addAgents})
+                  called each time the edit panel is drawn; enhance its selects
+                  (select[data-field="agentId" | "queueId" | "hSubId" | "trunkId" | "hTrunkId"])
+                  with any library. The selects must still fire "change". Return a
+                  function to clean up; it runs before the next draw and on close.
      data         ivrdata payload to load right away */
 function init(ed,opts){
   if(editor)throw new Error('DrawflowIVR is already attached to an editor.');
@@ -2066,11 +2344,11 @@ function init(ed,opts){
   if(!editor.precanvas)editor.start();
   editor.reroute=false;
 
-  replaceList(AGENTS,opts.agents);
-  replaceList(TRUNKS,opts.trunks);
-  replaceList(AUDIO_LIB,opts.audioLibrary);
-  if(opts.numberCountry)NUMBER_COUNTRY=opts.numberCountry;
+  setLookups(opts,true);
   saveHook=typeof opts.onSave==='function'?opts.onSave:null;
+  panelHook=typeof opts.onPanelRender==='function'?opts.onPanelRender:null;
+  getAgentsHook=typeof opts.getAgents==='function'?opts.getAgents:null;
+  dataSources=opts.dataSource||null;
   nameInput=opts.nameInput||null;
   if(nameInput)nameInput.addEventListener('input',()=>nameInput.classList.remove('has-error'));
 
@@ -2117,6 +2395,8 @@ const api={
   closeInspector:closeInsp,
   getName:getIvrName,
   setName:setIvrName,
+  setLookups,
+  addAgents,
   get editor(){return editor;},
   // targets of the inline handlers in the generated node and panel HTML
   h:{addKeyFromInsp,cancelEdit,closeImport,closeKebab,dupNode,ftAddKey,importFile,openFixFromMenu,openInsp,
