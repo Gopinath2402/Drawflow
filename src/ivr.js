@@ -16,7 +16,8 @@ function onInit(fn){binds.push(fn);}
    CONSTANTS
    ========================================================================= */
 const POOL = ['1','2','3','4','5','6','7','8','9','0','*','#'];
-const MAX_KEYS = 12, MAX_LEVELS = 5, MAX_MSG = 1000, MAX_NAME = 100;
+// Defaults; init({limits}) can change them. MAX_KEYS can't exceed the 12 keys in POOL.
+let MAX_KEYS = 12, MAX_LEVELS = 5, MAX_MSG = 1000, MAX_NAME = 100, PHONE_MIN = 7, PHONE_MAX = 15;
 // Node labels truncate past this, with the full text in a tooltip.
 const MAX_LABEL = 30;
 // Two different strings in the product: the menu row shows the first, while
@@ -87,22 +88,22 @@ const store = {};
 const FIX = {}; // ids of the nodes that always exist
 
 const META = {
-  dtmf:      {cls:'menu dtmf',     i:1,o:0,badge:'#',      color:'var(--zv-blue)',title:'DTMF Menu',        action:'ivr'},
-  message:   {cls:'pass message',  i:1,o:1,badge:'&#9834;',color:'var(--zv-gray-dark)',title:'Message',          action:'message',         sub:'Played before the next action'},
-  agent:     {cls:'leaf agent',    i:1,o:1,badge:'&#8594;',color:'var(--zv-teal)',title:'Agent',            action:'agent',           sub:'Agent routing'},
-  queue:     {cls:'leaf queue',    i:1,o:1,badge:'&#8594;',color:'var(--zv-teal)',title:'Queue',            action:'agent',           sub:'Queue routing'},
-  extension: {cls:'leaf extension',i:1,o:1,badge:'#',      color:'var(--zv-teal)',title:'Extension',        action:'extension',       sub:'Dial by extension'},
-  forward:   {cls:'leaf forward',  i:1,o:0,badge:'&#8594;',color:'var(--zv-teal)',title:'Forward Number',   action:'forwardnumber',   sub:'External number'},
-  siptrunk:  {cls:'leaf siptrunk', i:1,o:1,badge:'&#8644;',color:'var(--zv-teal)',title:'Elastic SIP Trunk',action:'elasticsiptrunk', sub:'Elastic SIP'},
-  voicemail: {cls:'leaf voicemail',i:1,o:0,badge:'&#9993;',color:'var(--zv-orange)',title:'Voicemail',        action:'voicemail',       sub:'Leave a message'},
-  hangup:    {cls:'leaf hangup',   i:1,o:0,badge:'&#9742;',color:'var(--zv-orange)',title:'Hangup',           action:'hangup',          sub:'End the call'},
-  gotoprev:  {cls:'nav gotoprev',  i:1,o:0,badge:'&#8617;',color:'var(--zv-yellow)',title:'Go to Previous',   action:'gotoprev',        sub:'Previous menu'},
-  gotomain:  {cls:'nav gotomain',  i:1,o:0,badge:'&#8617;',color:'var(--zv-yellow)',title:'Go to Main',       action:'gotomain',        sub:'Root menu'},
-  repeat:    {cls:'nav repeat',    i:1,o:0,badge:'&#8635;',color:'var(--zv-yellow)',title:'Repeat Menu',      action:'repeatcurrentmenu',sub:'Replays this menu'},
-  handler:   {cls:'leaf handler',  i:1,o:0,badge:'&#8618;',color:'var(--zv-orange)',title:'Call action handler'},
+  dtmf:      {cls:'menu dtmf',     i:1,o:0,badge:'#',      color:'var(--ivr-accent-ink)',title:'DTMF Menu',        action:'ivr'},
+  message:   {cls:'pass message',  i:1,o:1,badge:'&#9834;',color:'var(--zv-primary-font-light)',title:'Message',          action:'message',         sub:'Played before the next action'},
+  agent:     {cls:'leaf agent',    i:1,o:1,badge:'&#8594;',color:'var(--ivr-teal-ink)',title:'Agent',            action:'agent',           sub:'Agent routing'},
+  queue:     {cls:'leaf queue',    i:1,o:1,badge:'&#8594;',color:'var(--ivr-teal-ink)',title:'Queue',            action:'agent',           sub:'Queue routing'},
+  extension: {cls:'leaf extension',i:1,o:1,badge:'#',      color:'var(--ivr-teal-ink)',title:'Extension',        action:'extension',       sub:'Dial by extension'},
+  forward:   {cls:'leaf forward',  i:1,o:0,badge:'&#8594;',color:'var(--ivr-teal-ink)',title:'Forward Number',   action:'forwardnumber',   sub:'External number'},
+  siptrunk:  {cls:'leaf siptrunk', i:1,o:1,badge:'&#8644;',color:'var(--ivr-teal-ink)',title:'Elastic SIP Trunk',action:'elasticsiptrunk', sub:'Elastic SIP'},
+  voicemail: {cls:'leaf voicemail',i:1,o:0,badge:'&#9993;',color:'var(--ivr-orange-ink)',title:'Voicemail',        action:'voicemail',       sub:'Leave a message'},
+  hangup:    {cls:'leaf hangup',   i:1,o:0,badge:'&#9742;',color:'var(--ivr-orange-ink)',title:'Hangup',           action:'hangup',          sub:'End the call'},
+  gotoprev:  {cls:'nav gotoprev',  i:1,o:0,badge:'&#8617;',color:'var(--ivr-yellow-ink)',title:'Go to Previous',   action:'gotoprev',        sub:'Previous menu'},
+  gotomain:  {cls:'nav gotomain',  i:1,o:0,badge:'&#8617;',color:'var(--ivr-yellow-ink)',title:'Go to Main',       action:'gotomain',        sub:'Root menu'},
+  repeat:    {cls:'nav repeat',    i:1,o:0,badge:'&#8635;',color:'var(--ivr-yellow-ink)',title:'Repeat Menu',      action:'repeatcurrentmenu',sub:'Replays this menu'},
+  handler:   {cls:'leaf handler',  i:1,o:0,badge:'&#8618;',color:'var(--ivr-orange-ink)',title:'Call action handler'},
   entry:     {cls:'start entry',   i:0,o:1,badge:PHONE_SVG,color:'var(--zv-secondary)',title:'Incoming call',    tag:'entry'},
-  invalid:   {cls:'fixmsg invalid',i:1,o:0,badge:'&#10005;',color:'var(--zv-orange)',title:'Invalid Selection',tag:'wrong key'},
-  noinput:   {cls:'fixmsg noinput',i:1,o:0,badge:'&#8943;',color:'var(--zv-orange)',title:'No Selection',     tag:'no key'}
+  invalid:   {cls:'fixmsg invalid',i:1,o:0,badge:'&#10005;',color:'var(--ivr-orange-ink)',title:'Invalid Selection',tag:'wrong key'},
+  noinput:   {cls:'fixmsg noinput',i:1,o:0,badge:'&#8943;',color:'var(--ivr-orange-ink)',title:'No Selection',     tag:'no key'}
 };
 // Action list on a key, in the product's order. Enable/disable is decided by
 // actionOff(): Go to Prev / Go to Main stay off on the root, Play IVR stays
@@ -196,34 +197,42 @@ function actionOff(type,menuId,keyIdx){
 }
 function actionOffReason(type,menuId,keyIdx){
   if(type==='dtmf'&&levelOf(menuId)+1>MAX_LEVELS)
-    return `You can't add more than ${MAX_LEVELS} levels.`;
+    return t('maxLevels',{max:MAX_LEVELS});
   if((type==='gotoprev'||type==='gotomain')&&!menuParent(menuId))
-    return 'Go to previous and Go to main are not available on the main menu.';
-  if(NAV_ONCE.includes(type)&&menuHasAction(menuId,type,keyIdx)){
-    const label=ACTIONS.find(a=>a.type===type)?.label||type;
-    return label+' is already used on this menu.';
-  }
-  return 'This action is not available here.';
+    return t('navOnRoot');
+  if(NAV_ONCE.includes(type)&&menuHasAction(menuId,type,keyIdx))
+    return t('navOnce',{label:ACTIONS.find(a=>a.type===type)?.label||type});
+  return t('actionUnavailable');
 }
 
 /* =========================================================================
    NODES
    ========================================================================= */
+const KEBAB_HTML=`<button type="button" class="kebab" aria-haspopup="menu" aria-expanded="false" aria-label="Node options" onclick="DrawflowIVR.h.showKebab(event)"><span aria-hidden="true">&#8942;</span></button>`;
 function nodeHtml(type){
   const m=META[type];
-  if(type==='dtmf') return `<div class="nd menu"><div class="hd"><span class="ic" style="color:${m.color}">${m.badge}</span><b class="tt">${m.title}</b><span class="lv"></span><button type="button" class="mtg" onclick="DrawflowIVR.h.toggleBranch(event)"></button><button class="kebab" onclick="DrawflowIVR.h.showKebab(event)">&#8942;</button></div><div class="rows"></div><div class="ft" onclick="DrawflowIVR.h.ftAddKey(event)">+ add key</div><div class="fbfoot"><div class="fl">If the caller</div><div class="row" onclick="DrawflowIVR.h.openFixFromMenu(event,'invalid')">presses a wrong key</div><div class="row" onclick="DrawflowIVR.h.openFixFromMenu(event,'noinput')">presses nothing</div></div></div>`;
+  if(type==='dtmf') return `<div class="nd menu"><div class="hd"><span class="ic" style="color:${m.color}" aria-hidden="true">${m.badge}</span><b class="tt">${m.title}</b><span class="lv"></span><button type="button" class="mtg" onclick="DrawflowIVR.h.toggleBranch(event)"></button>${KEBAB_HTML}</div><div class="rows"></div><div class="ft" role="button" tabindex="0" onclick="DrawflowIVR.h.ftAddKey(event)">+ add key</div><div class="fbfoot"><div class="fl">If the caller</div><div class="row" role="button" tabindex="0" onclick="DrawflowIVR.h.openFixFromMenu(event,'invalid')">presses a wrong key</div><div class="row" role="button" tabindex="0" onclick="DrawflowIVR.h.openFixFromMenu(event,'noinput')">presses nothing</div></div></div>`;
   if(type==='entry'){
-    return `<div class="nd card"><div class="hd"><span class="eic" style="color:${m.color};background:var(--zv-blue-lighter)">${m.badge}</span><b class="tt">${m.title}</b><span class="etag">${m.tag}</span></div><div class="prev"></div></div>`;
+    return `<div class="nd card"><div class="hd"><span class="eic" style="color:${m.color};background:var(--zv-blue-lighter)" aria-hidden="true">${m.badge}</span><b class="tt">${m.title}</b><span class="etag">${m.tag}</span></div><div class="prev"></div></div>`;
   }
   if(type==='invalid'||type==='noinput'){
-    return `<div class="nd card"><div class="hd"><span class="eic" style="color:${m.color};background:var(--zv-orange-light)">${m.badge}</span><b class="tt">${m.title}</b><span class="etag">${m.tag}</span></div><div class="prev"></div></div>`;
+    return `<div class="nd card"><div class="hd"><span class="eic" style="color:${m.color};background:var(--zv-orange-light)" aria-hidden="true">${m.badge}</span><b class="tt">${m.title}</b><span class="etag">${m.tag}</span></div><div class="prev"></div></div>`;
   }
   if(type==='handler')
-    return `<div class="nd leaf"><div class="hd"><span class="ic" style="color:${m.color}">${m.badge}</span><b class="tt">${HANDLER_DEFAULT_NAME}</b><button class="kebab" onclick="DrawflowIVR.h.showKebab(event)">&#8942;</button></div><div class="sub"></div></div>`;
+    return `<div class="nd leaf"><div class="hd"><span class="ic" style="color:${m.color}" aria-hidden="true">${m.badge}</span><b class="tt">${HANDLER_DEFAULT_NAME}</b>${KEBAB_HTML}</div><div class="sub"></div></div>`;
   const w=type==='message'?'message':['gotoprev','gotomain','repeat'].includes(type)?'nav':'leaf';
   const na=HAS_HANDLER.includes(type)?`<div class="na">Not answered</div>`:'';
-  return `<div class="nd ${w}"><div class="hd"><span class="ic" style="color:${m.color}">${m.badge}</span><b class="tt">${m.title}</b><button class="kebab" onclick="DrawflowIVR.h.showKebab(event)">&#8942;</button></div><div class="sub">${m.sub||''}</div>${na}</div>`;
+  return `<div class="nd ${w}"><div class="hd"><span class="ic" style="color:${m.color}" aria-hidden="true">${m.badge}</span><b class="tt">${m.title}</b>${KEBAB_HTML}</div><div class="sub">${m.sub||''}</div>${na}</div>`;
 }
+// Nodes take keyboard focus and are announced by their name and type.
+function a11yNode(id){
+  const el=document.getElementById('node-'+id),m=META[typeOf(id)];if(!el||!m)return;
+  const name=(el.querySelector('.tt')?.textContent||'').trim()||m.title;
+  const label=name===m.title?m.title:name+', '+m.title;
+  el.tabIndex=0;el.setAttribute('role','group');el.setAttribute('aria-label',label);
+  const kb=el.querySelector('.kebab');if(kb)kb.setAttribute('aria-label','Options for '+name);
+}
+function a11yNodes(){Object.keys(graph()).forEach(a11yNode);}
 function isNaSource(id){return HAS_HANDLER.includes(typeOf(id));}
 function isHandlerTarget(id){const p=parentOf(id);return !!(p&&isNaSource(p));}
 function allowedNa(src){
@@ -234,14 +243,11 @@ function allowedNa(src){
 }
 function naReject(src,dst){
   const allowed=allowedNa(src),dt=typeOf(dst);
-  if(!allowed.length)
-    return 'This node is already the not-answered action. Only Voicemail or Hangup can follow an agent.';
+  if(!allowed.length)return t('naNoMore');
   if(!allowed.includes(dt)){
-    if(isHandlerTarget(src))
-      return 'After a not-answered action, only Voicemail or Hangup can be added.';
-    if(typeOf(src)==='extension')
-      return 'An extension Not answered path can go to Voicemail, Hangup, Forward Number, or SIP Trunk.';
-    return 'Connect Not answered to Voicemail, Hangup, Agent, Queue, Forward Number, or SIP Trunk.';
+    if(isHandlerTarget(src))return t('naOnlyEnd');
+    if(typeOf(src)==='extension')return t('naExtension');
+    return t('naAllowed');
   }
   return null;
 }
@@ -258,6 +264,7 @@ function addNode(type,x,y){
   if(type==='entry'||type==='invalid'||type==='noinput')renderCard(id);
   if(type==='voicemail'||type==='hangup'||type==='message'||HAS_WELCOME.includes(type))renderPrompt(id);
   if(HAS_HANDLER.includes(type))renderNa(id);
+  a11yNode(id);
   return id;
 }
 // `owner` is the routing node, or '__ivr' for the invalid / no-key fallback.
@@ -266,7 +273,7 @@ function addHandlerNode(owner,x,y){
   const hid=editor.addNode('handler',1,0,x,y,m.cls,{actionType:'handler'},nodeHtml('handler'));
   store[hid]={owner};
   if(owner!=='__ivr')wireInternal(owner,hid,'output_1','input_1');
-  renderHandlerNode(hid);markFallbackWires();
+  renderHandlerNode(hid);markFallbackWires();a11yNode(hid);
   return hid;
 }
 function renderRows(id){
@@ -292,6 +299,7 @@ function refreshAllRows(){
   });
   refreshPalette();
   applyCollapse();
+  a11yNodes();
 }
 function renderNa(id){
   const el=document.querySelector('#node-'+id+' .na');if(!el)return;
@@ -305,9 +313,11 @@ function renderNa(id){
 function refreshPalette(){
   const nested=Object.keys(graph()).some(id=>typeOf(id)==='dtmf'&&menuParent(id));
   ['gotoprev','gotomain'].forEach(t=>{
-    const el=document.querySelector(`.palette .drag[data-node="${t}"]`);if(!el)return;
-    el.classList.toggle('off',!nested);
-    el.title=nested?'':'Needs a nested menu. Not available on the main menu.';
+    document.querySelectorAll(`.palette .drag[data-node="${t}"]:not([data-locked])`).forEach(el=>{
+      el.classList.toggle('off',!nested);
+      el.setAttribute('aria-disabled',String(!nested));
+      el.title=nested?(el.dataset.tip||''):'Needs a nested menu. Not available on the main menu.';
+    });
   });
 }
 function outCount(id){return Object.keys(graph()[id]?.outputs||{}).length;}
@@ -401,6 +411,7 @@ function renderHandlerNode(hid){
   const h=handlerOfNode(hid),el=document.getElementById('node-'+hid);if(!h||!el)return;
   el.querySelector('.tt').textContent=h.name||HANDLER_PREFILL_NAME;
   el.querySelector('.sub').textContent=handlerSummary(h);
+  a11yNode(hid);
 }
 // Wires into a handler are drawn dashed: they are the not-answered path.
 function markFallbackWires(){
@@ -457,9 +468,9 @@ function openFixFromMenu(e,kind){
 // One gate for both add-key paths: the node footer and the inspector button.
 function canAddKey(id){
   const s=store[id];if(!s)return false;
-  if(levelOf(id)>MAX_LEVELS){toast(`You can't add more than ${MAX_LEVELS} levels.`,'err');return false;}
-  if(s.keyData.length>=MAX_KEYS){toast("You can't add new. All keys are assigned.",'err');return false;}
-  if(!nextKey(id)){toast("You can't add new. All keys are assigned.",'err');return false;}
+  if(levelOf(id)>MAX_LEVELS){toast(t('maxLevels',{max:MAX_LEVELS}),'err');return false;}
+  if(s.keyData.length>=MAX_KEYS){toast(t('maxKeys',{max:MAX_KEYS}),'err');return false;}
+  if(!nextKey(id)){toast(t('maxKeys',{max:MAX_KEYS}),'err');return false;}
   return true;
 }
 function addKey(id,key,name){
@@ -517,6 +528,50 @@ function setKeyAction(menuId,idx,type){
   editor.addConnection(menuId,nid,'output_'+(idx+1),'input_1');
   rebaseDraft(menuId);renderRows(menuId);openInsp(menuId);
 }
+/* A select for a node's single output (Not answered, or what follows a
+   Message or Incoming call), so it can be wired without dragging. */
+function nextOff(id,type){
+  if(typeOf(id)!=='message')return false;
+  if(type==='dtmf')return levelOf(id)>MAX_LEVELS;
+  if(NAV_ONCE.includes(type)){const menu=menuParent(id);return !menu||actionOff(type,menu,-1);}
+  return false;
+}
+function nextHtml(id,label,hint,types){
+  const cur=targetOf(id,0),curType=cur?typeOf(cur):'';
+  const title=t=>ACTIONS.find(a=>a.type===t&&typeOf(id)==='message')?.label||META[t].title;
+  let o=`<option value="">Not connected</option>`;
+  if(cur&&!types.includes(curType))o+=`<option value="node:${cur}" selected>${escapeHtml(wireLabel(cur))}</option>`;
+  o+=types.map(t=>`<option value="${t}"${curType===t?' selected':''}${nextOff(id,t)&&curType!==t?' disabled':''}>${escapeHtml(title(t))}</option>`).join('');
+  const free=Object.keys(graph()).filter(n=>n!==String(id)&&!parentOf(n)&&types.includes(typeOf(n)));
+  if(free.length)o+=`<optgroup label="Connect an existing node">`+
+    free.map(n=>`<option value="node:${n}">${escapeHtml(wireLabel(n))} (${escapeHtml(META[typeOf(n)].title)})</option>`).join('')+`</optgroup>`;
+  return `<div class="fieldwrap"><label>${label} <span class="note">${hint}</span></label>`+
+    `<select data-field="next" onchange="DrawflowIVR.h.setNext(${id},this.value)">${o}</select></div>`;
+}
+// The new wire goes through the normal connection rules. If they refuse it,
+// the previous wire is put back and a node created for it is removed.
+function setNext(id,val){
+  const cur=targetOf(id,0);
+  const quiet=fn=>{wiringInternally=true;try{fn();}finally{wiringInternally=false;}};
+  const done=()=>{rebaseDraft(id);refreshAllRows();markFallbackWires();openInsp(id);};
+  if(!val){if(cur)deleteBranch(cur);return done();}
+  let nid=null,created=false;
+  if(val.startsWith('node:')){nid=val.slice(5);if(!graph()[nid]||String(nid)===String(cur))return done();}
+  else{
+    if(!META[val]||(cur&&typeOf(cur)===val))return done();
+    const src=graph()[id];
+    nid=addNode(val,src.pos_x+300,src.pos_y+(isNaSource(id)?90:0));created=true;
+  }
+  const old=cur?graph()[id].outputs.output_1.connections.map(c=>({node:c.node,ic:c.output})):[];
+  quiet(()=>old.forEach(c=>editor.removeSingleConnection(id,c.node,'output_1',c.ic)));
+  editor.addConnection(id,nid,'output_1','input_1');
+  if(String(targetOf(id,0))===String(nid)){old.forEach(c=>deleteBranch(c.node));}
+  else{
+    if(created){editor.removeNodeId('node-'+nid);delete store[nid];}
+    quiet(()=>old.forEach(c=>editor.addConnection(id,c.node,'output_1',c.ic)));
+  }
+  done();
+}
 function setKeyDigit(id,idx,key){
   const s=store[id],d=s.keyData[idx];if(!d)return;
   if(key===d.key)return;
@@ -566,6 +621,7 @@ function drag(e){
   const item=e.target.closest('.drag');
   if(!item||item.classList.contains('off')){e.preventDefault();return;}
   e.dataTransfer.setData('node',item.getAttribute('data-node'));
+  e.dataTransfer.setData('nodetitle',item.dataset.nodeTitle||'');
 }
 function allowDrop(e){e.preventDefault();}
 function drop(e){
@@ -575,6 +631,7 @@ function drop(e){
   const type=e.dataTransfer.getData('node');if(!type||!META[type])return;
   const z=editor.zoom,r=editor.precanvas.getBoundingClientRect();
   const id=addNode(type,(e.clientX-r.x)/z,(e.clientY-r.y)/z);
+  const title=e.dataTransfer.getData('nodetitle');if(title)setName(id,title);
   autoWireRoot(id,false);
 }
 // The first menu added goes straight under Incoming call.
@@ -593,6 +650,7 @@ function paletteClick(e){
   if(!resolveDraft())return;
   const p=spawnPoint();
   const id=addNode(type,p.x,p.y);
+  if(item.dataset.nodeTitle)setName(id,item.dataset.nodeTitle);
   autoWireRoot(id,true);
   openInsp(id);
   document.getElementById('ivr-fName')?.focus();
@@ -619,26 +677,26 @@ onInit(()=>editor.on('connectionCreated',info=>{
   if(wiringInternally){markFallbackWires();return;}
   const src=info.output_id,dst=info.input_id,st=typeOf(src),dt=typeOf(dst);
   const drop=msg=>{editor.removeSingleConnection(info.output_id,info.input_id,info.output_class,info.input_class);toast(msg,'err');};
-  if(dt==='handler')return drop('The call action handler is attached automatically.');
+  if(dt==='handler')return drop(t('wireHandler'));
   if(isNaSource(src)){
     const msg=naReject(src,dst);
     if(msg)return drop(msg);
-    if(wouldLoop(src,dst))return drop('This would create a loop.');
+    if(wouldLoop(src,dst))return drop(t('wireLoop'));
     if(needsRewire(info))return offerRewire(info);
     refreshAllRows();markFallbackWires();return;
   }
-  if(dt==='voicemail')return drop('Voicemail connects from a Not answered port.');
-  if(dt==='hangup'&&st!=='dtmf'&&st!=='message')return drop('Hangup connects from a menu key, a message, or a Not answered port.');
-  if(dt==='invalid'||dt==='noinput')return drop('Invalid and no selection are attached to the menu automatically.');
-  if(isFixPort(src,info.output_class))return drop('Invalid and no selection are attached to the menu automatically.');
-  if(wouldLoop(src,dst))return drop('This would create a loop.');
-  // five levels of menus. A Message node between them does not count.
+  if(dt==='voicemail')return drop(t('wireVoicemail'));
+  if(dt==='hangup'&&st!=='dtmf'&&st!=='message')return drop(t('wireHangup'));
+  if(dt==='invalid'||dt==='noinput')return drop(t('wireFixed'));
+  if(isFixPort(src,info.output_class))return drop(t('wireFixed'));
+  if(wouldLoop(src,dst))return drop(t('wireLoop'));
+  // MAX_LEVELS of menus. A Message node between them does not count.
   if(dt==='dtmf'){
     const next=st==='dtmf'?levelOf(src)+1:levelOf(src);
-    if(next>MAX_LEVELS)return drop(`You can't add more than ${MAX_LEVELS} levels.`);
+    if(next>MAX_LEVELS)return drop(t('maxLevels',{max:MAX_LEVELS}));
   }
   // Message sits between a menu key (or Incoming call) and the next action.
-  if(dt==='message'&&st!=='dtmf'&&st!=='entry')return drop('A message connects from a menu key.');
+  if(dt==='message'&&st!=='dtmf'&&st!=='entry')return drop(t('wireMessage'));
   // Nav actions follow the same dropdown rules: off on the root (except
   // Repeat), and only one of each per menu.
   if((st==='dtmf'||st==='message')&&NAV_ONCE.includes(dt)){
@@ -709,24 +767,101 @@ onInit(()=>window.addEventListener('keydown',e=>{
   e.stopPropagation();
   const t=e.target;if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable))return;
   e.preventDefault();
+  if(t&&t.classList&&t.classList.contains('drawflow-node')){
+    removeNode(t.id.replace('node-',''));
+    if(!t.isConnected)cv.focus({preventScroll:true});
+    return;
+  }
   if(selConn){const c=selConn;selConn=null;removeWire(c.output_id,c.input_id,c.output_class,c.input_class);return;}
   if(editor.node_selected)removeNode(editor.node_selected.id.replace('node-',''));
 },true));
 
+/* ---- keyboard ----------------------------------------------------------
+   The canvas pans with the arrow keys and zooms with + and -. Tab moves
+   through the nodes; Enter opens a node's edit panel, Shift+F10 its menu. */
+const PAN_STEP=60;
+onInit(()=>cv.addEventListener('keydown',e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey)return;
+  const t=e.target;
+  if(t===cv){
+    const step=e.shiftKey?PAN_STEP*4:PAN_STEP;
+    const d={ArrowLeft:[step,0],ArrowRight:[-step,0],ArrowUp:[0,step],ArrowDown:[0,-step]}[e.key];
+    if(d){e.preventDefault();setView(editor.canvas_x+d[0],editor.canvas_y+d[1],editor.zoom);return;}
+    if(e.key==='+'||e.key==='='){e.preventDefault();stepZoom(1);return;}
+    if(e.key==='-'||e.key==='_'){e.preventDefault();stepZoom(-1);}
+    return;
+  }
+  if(!t.classList||!t.classList.contains('drawflow-node'))return;
+  const id=t.id.replace('node-','');
+  if(e.key==='Enter'||e.key===' '){e.preventDefault();openInsp(id);return;}
+  if(e.key==='ContextMenu'||(e.key==='F10'&&e.shiftKey)){
+    const kb=t.querySelector('.kebab');if(kb){e.preventDefault();kb.click();}
+  }
+}));
+// A node reached with Tab is panned into view. Focus can scroll the
+// overflow:hidden canvas element itself, which Drawflow does not expect.
+onInit(()=>cv.addEventListener('focusin',e=>{
+  if(cv.scrollLeft||cv.scrollTop){cv.scrollLeft=0;cv.scrollTop=0;}
+  const node=e.target.closest&&e.target.closest('.drawflow-node');
+  if(!node||!e.target.matches(':focus-visible'))return;
+  const c=cv.getBoundingClientRect(),r=node.getBoundingClientRect(),M=40;
+  const insp=document.getElementById('ivr-insp');
+  const right=insp&&insp.classList.contains('open')?insp.getBoundingClientRect().left:c.right;
+  let dx=0,dy=0;
+  if(r.left<c.left+M)dx=c.left+M-r.left;else if(r.right>right-M)dx=Math.max(right-M-r.right,c.left+M-r.left);
+  if(r.top<c.top+M)dy=c.top+M-r.top;else if(r.bottom>c.bottom-M)dy=Math.max(c.bottom-M-r.bottom,c.top+M-r.top);
+  if(dx||dy)setView(editor.canvas_x+dx,editor.canvas_y+dy,editor.zoom);
+}));
+// Enter and Space activate the elements that act as buttons but are not <button>.
+onInit(()=>document.addEventListener('keydown',e=>{
+  if(e.key!=='Enter'&&e.key!==' ')return;
+  const t=e.target;
+  if(!t.matches||!t.matches('[role="button"]')||!t.closest('.ivr-ui'))return;
+  e.preventDefault();t.click();
+}));
+
 /* ---- kebab ------------------------------------------------------------- */
-let kpopEl=null;
-function closeKebab(){if(kpopEl){kpopEl.remove();kpopEl=null;}}
-onInit(()=>document.addEventListener('click',e=>{if(kpopEl&&!kpopEl.contains(e.target)&&!e.target.classList.contains('kebab'))closeKebab();}));
+let kpopEl=null,kpopBtn=null;
+function closeKebab(refocus){
+  if(kpopEl){kpopEl.remove();kpopEl=null;}
+  const b=kpopBtn;kpopBtn=null;
+  if(b){b.setAttribute('aria-expanded','false');if(refocus&&b.isConnected)b.focus();}
+}
+onInit(()=>document.addEventListener('click',e=>{if(kpopEl&&!kpopEl.contains(e.target)&&!e.target.closest('.kebab'))closeKebab();}));
 function showKebab(e){
-  e.stopPropagation();closeKebab();
-  const nodeEl=e.target.closest('.drawflow-node');if(!nodeEl)return;
+  e.stopPropagation();
+  const btn=e.target.closest('.kebab');
+  if(kpopEl&&kpopBtn===btn){closeKebab(true);return;}
+  closeKebab();
+  const nodeEl=e.target.closest('.drawflow-node');if(!nodeEl||!btn)return;
   const id=nodeEl.id.replace('node-','');
-  const rect=e.target.getBoundingClientRect();
+  const rect=btn.getBoundingClientRect();
   const pop=document.createElement('div');pop.className='kpop';pop.style.left=rect.right+'px';pop.style.top=rect.bottom+'px';
+  pop.setAttribute('role','menu');pop.setAttribute('aria-label',btn.getAttribute('aria-label')||'Node options');
+  const item=(cls,act,icon,label)=>`<button type="button" role="menuitem" tabindex="-1" class="ki${cls}" onclick="DrawflowIVR.h.kebabAct('${act}',${id})"><span aria-hidden="true">${icon}</span> ${label}</button>`;
+  const sep='<div class="sep" role="separator"></div>';
   pop.innerHTML=typeOf(id)==='handler'
-    ? `<div class="ki" onclick="DrawflowIVR.h.closeKebab();DrawflowIVR.h.openInsp(${id});">&#9998; Edit</div><div class="sep"></div><div class="ki danger" onclick="DrawflowIVR.h.closeKebab();DrawflowIVR.h.removeNode(${id});">&#8634; Reset to default</div>`
-    : `<div class="ki" onclick="DrawflowIVR.h.closeKebab();DrawflowIVR.h.openInsp(${id});">&#9998; Edit</div><div class="ki" onclick="DrawflowIVR.h.closeKebab();DrawflowIVR.h.dupNode(${id});">&#10697; Duplicate</div><div class="sep"></div><div class="ki danger" onclick="DrawflowIVR.h.closeKebab();DrawflowIVR.h.removeNode(${id});">&#128465; Delete</div>`;
-  uiRoot.appendChild(pop);kpopEl=pop;
+    ? item('','openInsp','&#9998;','Edit')+sep+item(' danger','removeNode','&#8634;','Reset to default')
+    : item('','openInsp','&#9998;','Edit')+item('','dupNode','&#10697;','Duplicate')+sep+item(' danger','removeNode','&#128465;','Delete');
+  pop.addEventListener('keydown',ev=>{
+    const items=[...pop.querySelectorAll('[role="menuitem"]')],i=items.indexOf(document.activeElement);
+    const go=n=>{ev.preventDefault();items[(n+items.length)%items.length].focus();};
+    if(ev.key==='ArrowDown')go(i+1);
+    else if(ev.key==='ArrowUp')go(i-1);
+    else if(ev.key==='Home')go(0);
+    else if(ev.key==='End')go(items.length-1);
+    else if(ev.key==='Escape'){ev.preventDefault();ev.stopPropagation();closeKebab(true);}
+    else if(ev.key==='Tab')closeKebab(true);
+  });
+  uiRoot.appendChild(pop);kpopEl=pop;kpopBtn=btn;
+  btn.setAttribute('aria-expanded','true');
+  pop.querySelector('[role="menuitem"]').focus();
+}
+function kebabAct(act,id){
+  const b=kpopBtn;closeKebab();
+  ({openInsp,dupNode,removeNode})[act](id);
+  const a=document.activeElement;
+  if(!a||a===document.body){if(b&&b.isConnected)b.focus();else cv.focus({preventScroll:true});}
 }
 
 /* =========================================================================
@@ -734,20 +869,25 @@ function showKebab(e){
    ========================================================================= */
 let curInspId=null;
 
-function selHtml(dataField,onchange,options,current,placeholder,locked){
+function selHtml(dataField,onchange,options,current,placeholder,locked,ariaLabel){
   // A saved id missing from the loaded list stays selected so saving does not drop it.
   const cur=current==null?'':String(current);
   const missing=cur&&!options.some(o=>String(o.id)===cur)
     ?`<option value="${escapeHtml(cur)}" selected>Unknown (${escapeHtml(cur)})</option>`:'';
-  return `<select data-field="${dataField}" ${locked?'disabled':''} onchange="DrawflowIVR.h.${onchange}"><option value="">${placeholder}</option>`+missing+
+  return `<select data-field="${dataField}"${ariaLabel?` aria-label="${escapeHtml(ariaLabel)}"`:''} ${locked?'disabled':''} onchange="DrawflowIVR.h.${onchange}"><option value="">${placeholder}</option>`+missing+
     options.map(o=>`<option value="${escapeHtml(o.id)}" ${cur===String(o.id)?'selected':''}>${escapeHtml(o.name)}</option>`).join('')+`</select>`;
 }
 function langVoiceRow(setter,id,m,locked){
   const dis=locked?' disabled':'';
-  return `<div class="klv"><select${dis} onchange="DrawflowIVR.h.${setter}(${id},'lang',this.value)">`+
+  return `<div class="klv"><select${dis} aria-label="Language" onchange="DrawflowIVR.h.${setter}(${id},'lang',this.value)">`+
     LANGS.map(l=>`<option ${m.lang===l?'selected':''}>${l}</option>`).join('')+`</select>`+
-    `<select${dis} onchange="DrawflowIVR.h.${setter}(${id},'voice',this.value)">`+
+    `<select${dis} aria-label="Voice" onchange="DrawflowIVR.h.${setter}(${id},'voice',this.value)">`+
     VOICES.map(v=>`<option value="${v.v}" ${m.voice===v.v?'selected':''}>${v.n}</option>`).join('')+`</select></div>`;
+}
+function modeTog(isTxt,onText,onAudio,locked){
+  const dis=locked?' disabled':'';
+  return `<div class="modetog" role="group"><button type="button" class="${isTxt?'on':''}" aria-pressed="${isTxt}"${dis} ${onText}>Text</button>`+
+    `<button type="button" class="${!isTxt?'on':''}" aria-pressed="${!isTxt}"${dis} ${onAudio}>Audio</button></div>`;
 }
 // Shared text / audio message control used by the welcome message and by
 // every message inside the call action handler.
@@ -755,7 +895,7 @@ function msgControl(setter,id,m,fieldPrefix,label,hint,locked){
   const isTxt=m.mode==='text';
   const click=(mode)=>locked?'':`onclick="DrawflowIVR.h.${setter}(${id},'mode','${mode}')"`;
   return `<div class="fieldwrap${locked?' is-locked':''}"><label>${label}${hint?` <span class="note">${hint}</span>`:''}</label>`+
-    `<div class="modetog"><span class="${isTxt?'on':''}" ${click('text')}>Text</span><span class="${!isTxt?'on':''}" ${click('audio')}>Audio</span></div>`+
+    modeTog(isTxt,click('text'),click('audio'),locked)+
     (isTxt
       ? `<textarea data-field="${fieldPrefix}Text" maxlength="${MAX_MSG}" ${locked?'disabled':''} oninput="DrawflowIVR.h.${setter}(${id},'text',this.value)">${escapeHtml(m.text)}</textarea>`+langVoiceRow(setter,id,m,locked)
       : selHtml(fieldPrefix+'File',`${setter}(${id},'file',this.value)`,AUDIO_LIB,m.file,'-- Select audio --',locked))+
@@ -786,9 +926,11 @@ function openInsp(id){
   document.getElementById('ivr-iTitle').textContent=FIXED.includes(type)||type==='handler'||type==='invalid'||type==='noinput'?m.title:'Edit '+m.title;
 
   if(type==='entry')
-    return showInsp(id,type,msgControl('setWel',id,s.wel,'wel','Greeting',''));
+    return showInsp(id,type,msgControl('setWel',id,s.wel,'wel','Greeting','')+
+      nextHtml(id,'Then','what the caller reaches after the greeting',['dtmf','message']));
   if(type==='message')
-    return showInsp(id,type,msgControl('setWel',id,s.wel,'wel','Message','played before the next menu'));
+    return showInsp(id,type,msgControl('setWel',id,s.wel,'wel','Message','played before the next menu')+
+      nextHtml(id,'Then','what happens after the message',ACTIONS.map(a=>a.type)));
   if(type==='invalid'||type==='noinput'){
     const hint=type==='invalid'?'played when the caller presses a key that is not on the menu':'played when the caller presses nothing at all';
     return showInsp(id,type,msgControl('setFixMsg',id,ivrCfg[s.ref],s.ref,'Message',hint)+
@@ -804,7 +946,7 @@ function openInsp(id){
     html=`<div class="sec"><div class="sh">Menu</div>`+
       `<div class="fieldwrap"><label>Name</label><input id="ivr-fName" data-field="name" value="${escapeHtml(s.name)}" maxlength="${MAX_NAME}" oninput="DrawflowIVR.h.setName(${id},this.value)"></div>`+
       `<div class="fieldwrap" style="margin-top:12px"><label>Prompt</label>`+
-      `<div class="modetog"><span class="${isTxt?'on':''}" onclick="DrawflowIVR.h.setMenuMode(${id},'text')">Text</span><span class="${!isTxt?'on':''}" onclick="DrawflowIVR.h.setMenuMode(${id},'audio')">Audio</span></div>`;
+      modeTog(isTxt,`onclick="DrawflowIVR.h.setMenuMode(${id},'text')"`,`onclick="DrawflowIVR.h.setMenuMode(${id},'audio')"`);
     if(!isTxt){
       html+=selHtml('menuFile',`setMenuFile(${id},this.value)`,AUDIO_LIB,s.menuFile,'-- Select audio --')+
         `<span class="note">One file plays the whole prompt. Each key only needs a short label.</span>`;
@@ -817,11 +959,11 @@ function openInsp(id){
       const title=d.name||('Key '+d.key);
       const act=curType?actionLabel(curType):'No action';
       html+=`<div class="k${open?' open':''}${curType?'':' nowire'}" data-ki="${i}">`+
-        `<div class="ksum" onclick="DrawflowIVR.h.toggleKey(${id},${i})"><span class="kb">${d.key}</span>`+
-        `<span class="ks"><b>${escapeHtml(title)}</b><i>${escapeHtml(act)}</i></span>`+
-        `<button class="kx" title="Remove key" onclick="event.stopPropagation();DrawflowIVR.h.removeKeyFromInsp(${id},${i})">&times;</button></div>`;
+        `<div class="ksum" onclick="DrawflowIVR.h.toggleKey(${id},${i})"><button type="button" class="kopen" aria-expanded="${open}"><span class="kb"><span class="ivr-sr">Key </span>${d.key}</span>`+
+        `<span class="ks"><b>${escapeHtml(title)}</b><i>${escapeHtml(act)}</i></span></button>`+
+        `<button type="button" class="kx" title="Remove key" aria-label="Remove key ${escapeHtml(d.key)}" onclick="event.stopPropagation();DrawflowIVR.h.removeKeyFromInsp(${id},${i})">&times;</button></div>`;
       if(open){
-        html+=`<div class="kbody"><div class="khead"><select style="width:auto;flex:1" onchange="DrawflowIVR.h.setKeyDigit(${id},${i},this.value)">`+
+        html+=`<div class="kbody"><div class="khead"><select aria-label="Key" style="width:auto;flex:1" onchange="DrawflowIVR.h.setKeyDigit(${id},${i},this.value)">`+
           free.map(k=>`<option value="${k}" ${k===d.key?'selected':''}>Key ${k}</option>`).join('')+`</select></div>`;
         html+=`<label>Action</label><select data-field="action" onchange="DrawflowIVR.h.setKeyAction(${id},${i},this.value)">`+
           `<option value="">-- Select action --</option>`+
@@ -831,9 +973,9 @@ function openInsp(id){
           }).join('')+`</select>`;
         if(isTxt){
           html+=`<label>What the caller hears</label><textarea data-field="keyName" placeholder="Press ${d.key} for …" maxlength="${MAX_MSG}" oninput="DrawflowIVR.h.setKeyField(${id},${i},'name',this.value)">${escapeHtml(d.name)}</textarea>`+
-            `<div class="klv"><select onchange="DrawflowIVR.h.setKeyField(${id},${i},'lang',this.value)">`+
+            `<div class="klv"><select aria-label="Language" onchange="DrawflowIVR.h.setKeyField(${id},${i},'lang',this.value)">`+
             LANGS.map(l=>`<option ${d.lang===l?'selected':''}>${l}</option>`).join('')+`</select>`+
-            `<select onchange="DrawflowIVR.h.setKeyField(${id},${i},'voice',this.value)">`+
+            `<select aria-label="Voice" onchange="DrawflowIVR.h.setKeyField(${id},${i},'voice',this.value)">`+
             VOICES.map(v=>`<option value="${v.v}" ${d.voice===v.v?'selected':''}>${v.n}</option>`).join('')+`</select></div>`;
         } else {
           html+=`<label>Key label</label><input data-field="keyName" placeholder="Menu name (e.g. Sales)" maxlength="${MAX_MSG}" value="${escapeHtml(d.name)}" oninput="DrawflowIVR.h.setKeyField(${id},${i},'name',this.value)">`;
@@ -843,7 +985,7 @@ function openInsp(id){
       html+=`</div>`;
     });
     const avail=POOL.filter(k=>!usedKeys(id).includes(k));
-    html+=`</div><div class="addkey"><select id="ivr-newKeySel" ${avail.length?'':'disabled'}>`+
+    html+=`</div><div class="addkey"><select id="ivr-newKeySel" aria-label="Key to add" ${avail.length?'':'disabled'}>`+
       avail.map(k=>`<option value="${k}">Key ${k}</option>`).join('')+
       `</select><button onclick="DrawflowIVR.h.addKeyFromInsp(${id})" ${avail.length?'':'disabled'}>Add key</button></div></div>`;
   }
@@ -882,6 +1024,9 @@ function openInsp(id){
     html+=`<div class="ro">Replays the current menu prompt.</div>`;
   }
 
+  if(HAS_HANDLER.includes(type)){
+    html+=nextHtml(id,'When not answered','where the call goes if no one answers',allowedNa(id));
+  }
   if(HAS_WELCOME.includes(type)){
     html+=`<div class="sec" id="welSec">`+msgControl('setWel',id,s.wel,'wel','Welcome message','played after the caller presses the key that leads here')+`</div>`;
   }
@@ -893,8 +1038,51 @@ function runPanelCleanup(){
   const fn=panelCleanup;panelCleanup=null;
   if(typeof fn==='function'){try{fn();}catch(e){console.error(e);}}
 }
+/* ---- panel accessibility -------------------------------------------------
+   Labels are tied to the control that follows them. The panel is redrawn on
+   most changes, so focus is put back on the matching control afterwards. */
+let a11ySeq=0,inspOpener=null;
+const FOCUSABLE='button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+function a11yFields(root){
+  const CTRL='input,select,textarea';
+  root.querySelectorAll('label:not(.glabel)').forEach(lab=>{
+    if(lab.htmlFor||lab.querySelector(CTRL))return;
+    if(!lab.id)lab.id='ivr-l'+(++a11ySeq);
+    let ctrl=null;
+    for(let s=lab.nextElementSibling;s&&s.tagName!=='LABEL';s=s.nextElementSibling){
+      if(s.classList.contains('modetog')){s.setAttribute('aria-labelledby',lab.id);continue;}
+      if(s.matches(CTRL)){ctrl=s;break;}
+    }
+    if(!ctrl||ctrl.hasAttribute('aria-label'))return;
+    if(ctrl.classList.contains('rpick-native')){
+      const btn=ctrl.nextElementSibling&&ctrl.nextElementSibling.querySelector('.rpick-val');
+      if(btn){if(!btn.id)btn.id='ivr-f'+(++a11ySeq);btn.setAttribute('aria-labelledby',lab.id+' '+btn.id);}
+    }
+    if(!ctrl.id)ctrl.id='ivr-f'+(++a11ySeq);
+    lab.htmlFor=ctrl.id;
+  });
+}
+function focusSig(el,root){
+  if(!el||!root.contains(el))return null;
+  const ki=el.closest('[data-ki]')?.dataset.ki??'',field=el.dataset.field||'',cls=el.classList[0]||'',tag=el.tagName;
+  const same=[...root.querySelectorAll(tag)].filter(x=>(x.closest('[data-ki]')?.dataset.ki??'')===ki&&(x.dataset.field||'')===field&&(x.classList[0]||'')===cls);
+  return {ki,field,cls,tag,n:same.indexOf(el)};
+}
+function focusBySig(sig,root){
+  if(!sig)return false;
+  const same=[...root.querySelectorAll(sig.tag)].filter(x=>(x.closest('[data-ki]')?.dataset.ki??'')===sig.ki&&(x.dataset.field||'')===sig.field&&(x.classList[0]||'')===sig.cls);
+  const el=same[Math.min(sig.n,same.length-1)];
+  if(el&&el.matches(FOCUSABLE)&&el.offsetParent!==null){el.focus({preventScroll:true});return true;}
+  return false;
+}
 function showInsp(id,type,html){
   runPanelCleanup();
+  const insp=document.getElementById('ivr-insp'),wasOpen=insp.classList.contains('open');
+  const sig=wasOpen?focusSig(document.activeElement,insp):null;
+  if(!wasOpen||!insp.contains(document.activeElement)){
+    const a=document.activeElement;
+    if(a&&a!==document.body&&!insp.contains(a))inspOpener=a;
+  }
   const body=document.getElementById('ivr-iBody');
   body.innerHTML=html;
   const rm=FIXED.includes(type)||type==='invalid'||type==='noinput'?'':`<button class="rm" onclick="DrawflowIVR.h.removeNode(${id})">Remove</button>`;
@@ -908,12 +1096,23 @@ function showInsp(id,type,html){
     catch(e){console.error(e);}
   }
   mountRemotePickers(body);
+  a11yFields(insp);
   if(inspFocusWel){
     inspFocusWel=false;
-    const el=document.querySelector('#ivr-iBody [data-field="welText"], #ivr-iBody [data-field="welFile"]');
-    if(el){el.focus();el.scrollIntoView({block:'nearest'});}
+    let el=document.querySelector('#ivr-iBody [data-field="welText"], #ivr-iBody [data-field="welFile"]');
+    if(el&&el.classList.contains('rpick-native'))el=el.nextElementSibling?.querySelector('.rpick-val')||el;
+    if(el){el.focus();el.scrollIntoView({block:'nearest'});return;}
+  }
+  if(focusBySig(sig,insp))return;
+  if(!wasOpen||!insp.contains(document.activeElement)){
+    const first=[...body.querySelectorAll(FOCUSABLE)].find(el=>el.offsetParent!==null);
+    (first||insp.querySelector('.x')).focus();
   }
 }
+onInit(()=>document.getElementById('ivr-insp').addEventListener('keydown',e=>{
+  if(e.key!=='Escape'||e.defaultPrevented)return;
+  e.preventDefault();requestClose();
+}));
 
 /* ---- remote pickers -------------------------------------------------------
    Same idea as a datasource-backed select: the add-on calls the API.
@@ -986,6 +1185,7 @@ function mountRemotePickers(body){
     sel.classList.add('rpick-native');
     const root=document.createElement('div');root.className='rpick';
     const btn=document.createElement('button');btn.type='button';btn.className='rpick-val';
+    btn.setAttribute('aria-haspopup','dialog');btn.setAttribute('aria-expanded','false');
     const pop=document.createElement('div');pop.className='rpick-pop';pop.hidden=true;
     const input=document.createElement('input');input.className='rpick-q';input.placeholder='Search';input.setAttribute('aria-label','Search');
     const list=document.createElement('div');list.className='rpick-list';
@@ -1037,10 +1237,10 @@ function mountRemotePickers(body){
     };
     const open=()=>{
       picks.forEach(p=>p!==api&&p.close());
-      st.open=true;pop.hidden=false;root.classList.add('open');place();input.value=st.query;input.focus();
+      st.open=true;pop.hidden=false;root.classList.add('open');btn.setAttribute('aria-expanded','true');place();input.value=st.query;input.focus();
       if(!st.items.length)fetchPage(true);
     };
-    const close=()=>{st.open=false;pop.hidden=true;root.classList.remove('open');if(st.abort)st.abort.abort();};
+    const close=()=>{st.open=false;pop.hidden=true;root.classList.remove('open');btn.setAttribute('aria-expanded','false');if(st.abort)st.abort.abort();};
     const api={close};
     btn.addEventListener('click',()=>st.open?close():open());
     input.addEventListener('input',()=>{
@@ -1110,6 +1310,7 @@ function applySnap(id,val){
   Object.assign(store[id],val);
   const el=document.querySelector('#node-'+id+' .tt');
   if(el&&!FIXED.includes(t))el.textContent=store[id].name||META[t].title;
+  a11yNode(id);
   if(t==='dtmf')renderRows(id);
   if(t==='message'||t==='voicemail'||t==='hangup'||HAS_WELCOME.includes(t))renderPrompt(id);
 }
@@ -1141,7 +1342,7 @@ function saveEdit(){
   if(!draft){closeInsp();return;}
   clearErrors();
   const err=validateNode(draft.id);
-  if(err){toast(err.msg,'err');markFieldError(err);return;}
+  if(err){if(reportError(err,'panel'))markFieldError(err);return;}
   draft=null;closeInsp();toast('Changes saved','ok');
 }
 onInit(()=>{
@@ -1149,10 +1350,18 @@ onInit(()=>{
   document.getElementById('ivr-insp').addEventListener('change',updateDirty);
 });
 
-function toggleHelp(e){e.stopPropagation();document.getElementById('ivr-helpPop').classList.toggle('open');}
+function setHelp(open){
+  document.getElementById('ivr-helpPop').classList.toggle('open',open);
+  cv.querySelector('.helpbtn').setAttribute('aria-expanded',String(open));
+}
+function toggleHelp(e){e.stopPropagation();setHelp(!document.getElementById('ivr-helpPop').classList.contains('open'));}
 onInit(()=>document.addEventListener('click',e=>{
   const p=document.getElementById('ivr-helpPop');
-  if(p.classList.contains('open')&&!e.target.closest('.helppop')&&!e.target.closest('.helpbtn'))p.classList.remove('open');
+  if(p.classList.contains('open')&&!e.target.closest('.helppop')&&!e.target.closest('.helpbtn'))setHelp(false);
+}));
+onInit(()=>document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape'||!document.getElementById('ivr-helpPop').classList.contains('open'))return;
+  setHelp(false);cv.querySelector('.helpbtn').focus();
 }));
 function handlerInsp(hid){
   const own=store[hid].owner,h=handlerOfNode(hid),isIvr=own==='__ivr';
@@ -1172,20 +1381,21 @@ function handlerBlock(arg,h,o){
     .filter(x=>!(x[0]==='subagent'&&o.hideSubAgent))
     .filter(x=>!(x[0]==='forward'&&o.hideForward));
   const S=o.setter,M=o.msgSetter;
-  let html=`<div class="grp"><label>Call action handler <span class="note">${o.hint}</span></label>`;
-  html+=`<input data-field="hName" placeholder="Handler name" maxlength="${MAX_NAME}" value="${escapeHtml(h.name)}" oninput="DrawflowIVR.h.${S}(${arg},'name',this.value)">`;
-  html+=`<select onchange="DrawflowIVR.h.${S}(${arg},'action',this.value)">`+
+  const gid='ivr-grp'+(++a11ySeq);
+  let html=`<div class="grp" role="group" aria-labelledby="${gid}"><label class="glabel" id="${gid}">Call action handler <span class="note">${o.hint}</span></label>`;
+  html+=`<input data-field="hName" aria-label="Handler name" placeholder="Handler name" maxlength="${MAX_NAME}" value="${escapeHtml(h.name)}" oninput="DrawflowIVR.h.${S}(${arg},'name',this.value)">`;
+  html+=`<select aria-label="Handler action" onchange="DrawflowIVR.h.${S}(${arg},'action',this.value)">`+
     opts.map(x=>`<option value="${x[0]}" ${h.action===x[0]?'selected':''}>${x[1]}</option>`).join('')+`</select>`;
   if(h.action==='subagent'){
-    html+=selHtml('hSubId',`${S}(${arg},'subId',this.value)`,AGENTS.map(a=>({id:a.id,name:a.name+(a.type==='group'?' (queue)':'')})),h.subId,'-- Select sub-agent --');
-    html+=`<select onchange="DrawflowIVR.h.${S}(${arg},'subFallback',this.value)">`+
+    html+=selHtml('hSubId',`${S}(${arg},'subId',this.value)`,AGENTS.map(a=>({id:a.id,name:a.name+(a.type==='group'?' (queue)':'')})),h.subId,'-- Select sub-agent --',false,'Sub-agent');
+    html+=`<select aria-label="If the sub-agent does not answer" onchange="DrawflowIVR.h.${S}(${arg},'subFallback',this.value)">`+
       `<option value="voicemail" ${h.subFallback==='voicemail'?'selected':''}>Then voicemail</option>`+
       `<option value="hangup" ${h.subFallback==='hangup'?'selected':''}>Then hangup</option></select>`;
   }
   if(h.action==='forward')
-    html+=`<input data-field="hFwd" placeholder="+1 415 555 0100" value="${escapeHtml(h.fwd)}" oninput="DrawflowIVR.h.${S}(${arg},'fwd',this.value)">`;
+    html+=`<input data-field="hFwd" aria-label="Forward to number" placeholder="+1 415 555 0100" value="${escapeHtml(h.fwd)}" oninput="DrawflowIVR.h.${S}(${arg},'fwd',this.value)">`;
   if(h.action==='siptrunk')
-    html+=selHtml('hTrunkId',`${S}(${arg},'trunkId',this.value)`,TRUNKS,h.trunkId,'-- Select trunk --');
+    html+=selHtml('hTrunkId',`${S}(${arg},'trunkId',this.value)`,TRUNKS,h.trunkId,'-- Select trunk --',false,'Elastic SIP Trunk');
   if(handlerNeedsMsg(h))
     html+=msgControl(M,arg,h.msg,'hMsg',handlerMsgLabel(h),'');
   html+=`</div>`;
@@ -1203,8 +1413,18 @@ function handlerMsgLabel(h){
 }
 
 /* ---- inspector setters ------------------------------------------------- */
-function closeInsp(){runPanelCleanup();document.getElementById('ivr-insp').classList.remove('open');curInspId=null;draft=null;}
-function setName(id,val){store[id].name=val;const el=document.querySelector('#node-'+id+' .tt');if(el)el.textContent=val||META[typeOf(id)].title;}
+function closeInsp(){
+  runPanelCleanup();
+  const insp=document.getElementById('ivr-insp'),had=insp.contains(document.activeElement);
+  insp.classList.remove('open');
+  const node=curInspId!=null?document.getElementById('node-'+curInspId):null,back=inspOpener;
+  curInspId=null;draft=null;inspOpener=null;
+  if(had){
+    const el=[node,back].find(x=>x&&x.isConnected&&x.offsetParent!==null);
+    (el||cv).focus({preventScroll:true});
+  }
+}
+function setName(id,val){store[id].name=val;const el=document.querySelector('#node-'+id+' .tt');if(el)el.textContent=val||META[typeOf(id)].title;a11yNode(id);}
 function setField(id,field,val){store[id][field]=val;}
 function setWel(id,field,val){
   const w=store[id].wel;w[field]=val;
@@ -1470,7 +1690,7 @@ function setView(x,y,z){
   editor.precanvas.style.transform='translate('+x+'px, '+y+'px) scale('+z+')';
 }
 /* Mouse wheel zooms in and out around the pointer (pinch on a trackpad too). */
-onInit(()=>{editor.zoom_min=0.25;editor.zoom_max=2;});
+onInit(()=>{editor.zoom_min=0.1;editor.zoom_max=2;});
 onInit(()=>cv.parentElement.addEventListener('wheel',e=>{
   if(!cv.contains(e.target)||e.target.closest('.helppop')||e.target.closest('.insp'))return;
   e.preventDefault();e.stopPropagation(); // replaces Drawflow's Ctrl+wheel handler
@@ -1519,64 +1739,318 @@ function fitView(){
 function setPos(id,x,y){const d=graph()[id];if(!d)return;d.pos_x=x;d.pos_y=y;const el=document.getElementById('node-'+id);el.style.left=x+'px';el.style.top=y+'px';editor.updateConnectionNodes('node-'+id);}
 
 /* =========================================================================
+   CANVAS TOOLS AND MINIMAP
+   ========================================================================= */
+/* One zoom step is 10%, clamped to the editor's min and max (Drawflow's own
+   zoom_out() can step one level past the minimum). */
+function stepZoom(dir){
+  const z=Math.min(editor.zoom_max,Math.max(editor.zoom_min,Math.round((editor.zoom+dir*0.1)*1000)/1000));
+  if(Math.abs(z-editor.zoom)<1e-9)return;
+  editor.zoom=z;editor.zoom_refresh();
+}
+
+/* Inline icons, so the toolbar does not depend on the Tabler font being loaded. */
+const ICO_PLUS='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+const ICO_MINUS='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>';
+const ICO_MAP='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><path d="M9 3v15M15 6v15"/></svg>';
+
+/* Zoom in, zoom percentage, zoom out and auto-layout, stacked on the left of the canvas. */
+function attachTools(host){
+  const bar=document.createElement('div');
+  bar.className='ivr-tools';
+  bar.innerHTML='<button type="button" data-a="in" title="Zoom in" aria-label="Zoom in">'+ICO_PLUS+'</button>'
+    +'<div class="tl-pct" title="Zoom">100%</div>'
+    +'<button type="button" data-a="out" title="Zoom out" aria-label="Zoom out">'+ICO_MINUS+'</button>'
+    +'<button type="button" data-a="layout" title="Auto-layout" aria-label="Auto-layout"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="10" rx="2"/><rect x="14" y="3" width="7" height="6" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg></button>';
+  host.appendChild(bar);
+  Minimap.addLabel(bar.querySelector('.tl-pct'));
+  ['mousedown','mouseup','dblclick','contextmenu','touchstart'].forEach(t=>bar.addEventListener(t,e=>e.stopPropagation()));
+  bar.addEventListener('click',e=>{
+    e.stopPropagation();
+    const b=e.target.closest('button');if(!b)return;
+    if(b.dataset.a==='layout')autoLayout();
+    else stepZoom(b.dataset.a==='in'?1:-1);
+  });
+}
+
+/* Overview of the whole flow with the visible area outlined. Click or drag on
+   it to pan the canvas. The view maps to canvas coordinates the same way the
+   wheel zoom does: local = (screen - canvas_x - origin) / zoom + origin. */
+const Minimap=(function(){
+  const W=190,H=124,PAD=10,LS='ivrMinimap';
+  const labels=[];
+  let ed,host,root,svg,nodesG,dim,vp,tg,zoomEl,raf=0,map=null,grab=null;
+
+  function nodeRects(){
+    return [...host.querySelectorAll('.drawflow-node')].filter(el=>el.offsetWidth>0).map(el=>({
+      x:parseFloat(el.style.left)||0,y:parseFloat(el.style.top)||0,
+      w:el.offsetWidth,h:el.offsetHeight,
+      c:getComputedStyle(el).borderTopColor
+    }));
+  }
+  function origin(){
+    const og=getComputedStyle(ed.precanvas).transformOrigin.split(' ').map(parseFloat);
+    return {x:og[0]||0,y:og[1]||0};
+  }
+  // visible area in canvas coordinates
+  function viewport(){
+    const z=ed.zoom||1,o=origin(),cw=host.clientWidth,ch=host.clientHeight;
+    return {x:(-ed.canvas_x-o.x)/z+o.x,y:(-ed.canvas_y-o.y)/z+o.y,w:cw/z,h:ch/z};
+  }
+  function render(){
+    raf=0;
+    if(!ed)return;
+    const pct=Math.round((ed.zoom||1)*100)+'%';
+    zoomEl.textContent=pct;
+    labels.forEach(l=>{l.textContent=pct;});
+    if(root.classList.contains('min'))return;
+    const rs=nodeRects();
+    root.hidden=!rs.length;
+    if(!rs.length){nodesG.innerHTML='';return;}
+    const v=viewport();
+    let x0=v.x,y0=v.y,x1=v.x+v.w,y1=v.y+v.h;
+    rs.forEach(r=>{x0=Math.min(x0,r.x);y0=Math.min(y0,r.y);x1=Math.max(x1,r.x+r.w);y1=Math.max(y1,r.y+r.h);});
+    const bw=Math.max(1,x1-x0),bh=Math.max(1,y1-y0);
+    const s=Math.min((W-2*PAD)/bw,(H-2*PAD)/bh);
+    const ox=(W-bw*s)/2,oy=(H-bh*s)/2;
+    map={s,x0,y0,ox,oy};
+    const X=x=>ox+(x-x0)*s,Y=y=>oy+(y-y0)*s;
+    nodesG.innerHTML=rs.map(r=>'<rect x="'+X(r.x).toFixed(1)+'" y="'+Y(r.y).toFixed(1)+'" width="'+Math.max(2,r.w*s).toFixed(1)+'" height="'+Math.max(2,r.h*s).toFixed(1)+'" rx="1.5" fill="'+r.c+'" fill-opacity=".55" stroke="'+r.c+'" stroke-width=".8"/>').join('');
+    const vx=X(v.x),vy=Y(v.y),vw=v.w*s,vh=v.h*s;
+    vp.setAttribute('x',vx);vp.setAttribute('y',vy);vp.setAttribute('width',vw);vp.setAttribute('height',vh);
+    dim.setAttribute('d','M0 0H'+W+'V'+H+'H0Z M'+vx+' '+vy+'h'+vw+'v'+vh+'h'+(-vw)+'Z');
+  }
+  function schedule(){if(!raf)raf=requestAnimationFrame(render);}
+
+  // pan so that canvas point (lx, ly) sits at the centre of the visible area
+  function centerOn(lx,ly){
+    const z=ed.zoom||1,o=origin(),cw=host.clientWidth,ch=host.clientHeight;
+    const x=cw/2-o.x-(lx-o.x)*z,y=ch/2-o.y-(ly-o.y)*z;
+    ed.canvas_x=x;ed.canvas_y=y;
+    ed.precanvas.style.transform='translate('+x+'px, '+y+'px) scale('+z+')';
+  }
+  function toCanvas(e){
+    const r=svg.getBoundingClientRect();
+    return {x:(e.clientX-r.left-map.ox)/map.s+map.x0,y:(e.clientY-r.top-map.oy)/map.s+map.y0};
+  }
+  function down(e){
+    if(!map||e.button>0)return;
+    e.preventDefault();e.stopPropagation();
+    const p=toCanvas(e),v=viewport();
+    // grabbing inside the outlined area keeps the grab point; elsewhere it jumps there
+    grab=(p.x>=v.x&&p.x<=v.x+v.w&&p.y>=v.y&&p.y<=v.y+v.h)
+      ?{x:p.x-(v.x+v.w/2),y:p.y-(v.y+v.h/2)}:{x:0,y:0};
+    svg.setPointerCapture(e.pointerId);
+    centerOn(p.x-grab.x,p.y-grab.y);
+    schedule();
+  }
+  function move(e){
+    if(!grab)return;
+    const p=toCanvas(e);
+    centerOn(p.x-grab.x,p.y-grab.y);
+    schedule();
+  }
+  function up(e){grab=null;try{svg.releasePointerCapture(e.pointerId);}catch(_){}}
+
+  function setMin(m){
+    root.classList.toggle('min',m);
+    tg.innerHTML=m?ICO_MAP:'&times;';
+    tg.title=m?'Show minimap':'Hide minimap';
+    tg.setAttribute('aria-label',tg.title);
+    try{localStorage.setItem(LS,m?'0':'1');}catch(_){}
+    schedule();
+  }
+
+  function attach(editorRef,hostEl){
+    if(ed)return;
+    ed=editorRef;host=hostEl;
+    root=document.createElement('div');
+    root.className='ivr-mm';
+    root.innerHTML='<button type="button" class="mm-tg"></button>'
+      +'<span class="mm-zoom" title="Zoom"></span>'
+      +'<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Flow minimap"><g class="mm-nodes"></g><path class="mm-dim"></path><rect class="mm-vp"></rect></svg>';
+    let maps=host.querySelector(':scope > .ivr-maps');
+    if(!maps){maps=document.createElement('div');maps.className='ivr-maps';host.appendChild(maps);}
+    maps.appendChild(root);
+    tg=root.querySelector('.mm-tg');zoomEl=root.querySelector('.mm-zoom');svg=root.querySelector('svg');
+    nodesG=root.querySelector('.mm-nodes');dim=root.querySelector('.mm-dim');vp=root.querySelector('.mm-vp');
+    // keep the editor's own pan / select / zoom handlers away from the minimap
+    ['mousedown','mouseup','click','dblclick','contextmenu','touchstart'].forEach(t=>root.addEventListener(t,e=>e.stopPropagation()));
+    window.addEventListener('wheel',e=>{if(root.contains(e.target)){e.stopPropagation();e.preventDefault();}},{capture:true,passive:false});
+    svg.addEventListener('pointerdown',down);
+    svg.addEventListener('pointermove',move);
+    svg.addEventListener('pointerup',up);
+    svg.addEventListener('pointercancel',up);
+    tg.addEventListener('click',()=>setMin(!root.classList.contains('min')));
+    let hidden=false;
+    try{hidden=localStorage.getItem(LS)==='0';}catch(_){}
+    setMin(hidden);
+    // redraw on pan / zoom (style on the canvas), node moves, add / remove, theme and size changes
+    new MutationObserver(schedule).observe(ed.precanvas,{attributes:true,attributeFilter:['style','class'],childList:true,subtree:true});
+    new MutationObserver(schedule).observe(document.body,{attributes:true,attributeFilter:['class']});
+    if(window.ResizeObserver)new ResizeObserver(schedule).observe(host);
+    window.addEventListener('resize',schedule);
+    schedule();
+  }
+  return {attach,refresh:schedule,addLabel:el=>labels.push(el)};
+})();
+
+/* =========================================================================
    VALIDATION
    Runs in the spec's order: audio level, text key, root menu, profile name,
    empty branch. The POC-only structural checks (orphans, unwired keys) and
    the action-target checks run after those, since the spec performs them in
    the per-key dialog rather than on Save.
    ========================================================================= */
+/* Every validation and wiring message, by code. init({messages}) replaces any
+   of them with a string or a function(vars). {name}-style placeholders are
+   filled from vars. */
+const MESSAGES={
+  // Save: whole flow
+  menuRequired:'Please configure IVR menu.',
+  audioFileMissing:'IVR audio mode selected. Please select audio file in "{name}".',
+  rootMenuNoKey:'Please configure at least one key on the main menu.',
+  ivrNameRequired:'Please enter IVR config name.',
+  menuEmpty:'"{name}" IVR menu can\'t be empty. Please configure menu.',
+  orphanNode:'"{name}" is not connected to the menu tree. Wire it to a key or delete it.',
+  keyNoAction:'Key "{key}" has no action. Select an IVR action.',
+  messageNotConnected:'Connect this message to the next action.',
+  endNotConnected:'"{name}" is not connected. Wire it from a Not answered port.',
+  // key announcements
+  keyMessageRequired:'Please enter IVR menu message.',
+  keyDigitMissing:'IVR menu key "{key}" is not present in your message. Please add it. ex:(Press {key} for Support)',
+  keyMessageChars:'Invalid characters in menu message.',
+  keyNameRequired:'Please enter menu name.',
+  keyNameChars:'Invalid characters in menu name.',
+  tooLong:'Value can\'t be more than {max} chars.',
+  // node fields
+  agentRequired:'Please select an agent in "{name}".',
+  queueRequired:'Please select a queue in "{name}".',
+  trunkRequired:'Please select an Elastic SIP Trunk in "{name}".',
+  phoneDigits:'{label} requires digits.',
+  phoneIndian:'{label} cannot be an Indian number on a {country} number.',
+  phoneInvalid:'{label} is not a valid phone number.',
+  audioRequired:'Please select an audio file for the {label}.',
+  textRequired:'Please enter the {label}.',
+  textChars:'Invalid characters in the {label}.',
+  inNode:'{msg} (in "{name}")',
+  inFallbackHandler:'{msg} (IVR fallback handler)',
+  handlerNameRequired:'Please enter the call action handler name.',
+  handlerSubRequired:'Please select a sub-agent or queue.',
+  handlerTrunkRequired:'Please select an Elastic SIP Trunk for the handler.',
+  // not-answered paths
+  naAgentNeedsEnd:'Connect Not answered on "{name}" to Voicemail or Hangup.',
+  naAgentOnlyEnd:'After a not-answered agent, "{name}" can only go to Voicemail or Hangup.',
+  naAlreadyAction:'"{name}" is already the not-answered action. Do not wire another step.',
+  naNotConnected:'Connect Not answered on "{name}" to a handler action.',
+  naNoMore:'This node is already the not-answered action. Only Voicemail or Hangup can follow an agent.',
+  naOnlyEnd:'After a not-answered action, only Voicemail or Hangup can be added.',
+  naExtension:'An extension Not answered path can go to Voicemail, Hangup, Forward Number, or SIP Trunk.',
+  naAllowed:'Connect Not answered to Voicemail, Hangup, Agent, Queue, Forward Number, or SIP Trunk.',
+  // wiring and limits, shown while editing the canvas
+  maxLevels:'You can\'t add more than {max} levels.',
+  maxKeys:'You can\'t add new. All keys are assigned.',
+  navOnRoot:'Go to previous and Go to main are not available on the main menu.',
+  navOnce:'{label} is already used on this menu.',
+  actionUnavailable:'This action is not available here.',
+  wireHandler:'The call action handler is attached automatically.',
+  wireLoop:'This would create a loop.',
+  wireVoicemail:'Voicemail connects from a Not answered port.',
+  wireHangup:'Hangup connects from a menu key, a message, or a Not answered port.',
+  wireFixed:'Invalid and no selection are attached to the menu automatically.',
+  wireMessage:'A message connects from a menu key.'
+};
+// Checks init({rules}) may switch off. The rest keep the saved ivrdata valid.
+const OPTIONAL_RULES=['audioFileMissing','keyDigitMissing','keyMessageChars','keyNameChars','textChars',
+  'ivrNameRequired','orphanNode','phoneIndian','phoneInvalid'];
+let msgOverrides={},rulesOff={},validateHook=null,validateNodeHook=null,errorHook=null;
+function t(code,vars){
+  vars=vars||{};
+  const o=msgOverrides[code];
+  let s;
+  if(typeof o==='function'){try{s=o(vars);}catch(e){console.error('DrawflowIVR message "'+code+'" failed:',e);}}
+  else if(typeof o==='string')s=o;
+  if(s==null)s=MESSAGES[code]!=null?MESSAGES[code]:code;
+  return String(s).replace(/\{(\w+)\}/g,(m,k)=>vars[k]!=null?vars[k]:m);
+}
+function ruleOn(code){return !(OPTIONAL_RULES.includes(code)&&rulesOff[code]);}
+function E(code,vars,extra){return Object.assign({code,msg:t(code,vars)},extra||{});}
 function clearErrors(){
   document.querySelectorAll('.has-error').forEach(el=>el.classList.remove('has-error'));
   document.querySelectorAll('.field-err').forEach(el=>el.classList.remove('field-err'));
   document.querySelectorAll('.card-err').forEach(el=>el.classList.remove('card-err'));
   document.querySelectorAll('.errtip').forEach(el=>el.remove());
+  document.querySelectorAll('.ivr-ui [aria-invalid="true"], [data-ivr-invalid]').forEach(el=>{
+    el.removeAttribute('aria-invalid');el.removeAttribute('data-ivr-invalid');
+    if(el.dataset.ivrDesc!=null){
+      if(el.dataset.ivrDesc)el.setAttribute('aria-describedby',el.dataset.ivrDesc);else el.removeAttribute('aria-describedby');
+      delete el.dataset.ivrDesc;
+    }
+  });
+}
+// Marks a control invalid and points its description at the error text.
+function markInvalid(el,tipId){
+  el.setAttribute('aria-invalid','true');el.setAttribute('data-ivr-invalid','');
+  if(!tipId)return;
+  if(el.dataset.ivrDesc==null)el.dataset.ivrDesc=el.getAttribute('aria-describedby')||'';
+  el.setAttribute('aria-describedby',(el.dataset.ivrDesc+' '+tipId).trim());
 }
 function digitsOf(v){return(v||'').replace(/\D/g,'')}
 function phoneError(v,label){
   const d=digitsOf(v);
-  if(!d)return `${label} requires digits.`;
-  if(NUMBER_COUNTRY!=='IN'&&d.startsWith('91')&&d.length>=12)
-    return `${label} cannot be an Indian number on a ${NUMBER_COUNTRY} number.`;
-  if(d.length<7||d.length>15)return `${label} is not a valid phone number.`;
+  if(!d)return E('phoneDigits',{label});
+  if(ruleOn('phoneIndian')&&NUMBER_COUNTRY!=='IN'&&d.startsWith('91')&&d.length>=12)
+    return E('phoneIndian',{label,country:NUMBER_COUNTRY});
+  if(ruleOn('phoneInvalid')&&(d.length<PHONE_MIN||d.length>PHONE_MAX))return E('phoneInvalid',{label,min:PHONE_MIN,max:PHONE_MAX});
   return null;
 }
 function msgError(m,label,required){
-  if(m.mode==='audio')return m.file?null:`Please select an audio file for the ${label.toLowerCase()}.`;
-  const t=(m.text||'').trim();
-  if(required&&!t)return `Please enter the ${label.toLowerCase()}.`;
-  if((m.text||'').length>MAX_MSG)return "Value can't be more than 1000 chars.";
-  if(t&&RX_MULTILAN.test(m.text))return `Invalid characters in the ${label.toLowerCase()}.`;
+  const l=label.toLowerCase();
+  if(m.mode==='audio')return m.file?null:E('audioRequired',{label:l});
+  const txt=(m.text||'').trim();
+  if(required&&!txt)return E('textRequired',{label:l});
+  if((m.text||'').length>MAX_MSG)return E('tooLong',{max:MAX_MSG});
+  if(ruleOn('textChars')&&txt&&RX_MULTILAN.test(m.text))return E('textChars',{label:l});
   return null;
 }
-function handlerError(h,type){
-  if(!(h.name||'').trim())return{field:'hName',msg:'Please enter the call action handler name.'};
-  if(h.action==='subagent'&&!h.subId)return{field:'hSubId',msg:'Please select a sub-agent or queue.'};
-  if(h.action==='siptrunk'&&!h.trunkId)return{field:'hTrunkId',msg:'Please select an Elastic SIP Trunk for the handler.'};
+// e from msgError / phoneError, with the node name added to the message
+function inNode(e,name){return{...e,msg:t('inNode',{msg:e.msg,name})};}
+function handlerError(h){
+  if(!(h.name||'').trim())return E('handlerNameRequired',{},{field:'hName'});
+  if(h.action==='subagent'&&!h.subId)return E('handlerSubRequired',{},{field:'hSubId'});
+  if(h.action==='siptrunk'&&!h.trunkId)return E('handlerTrunkRequired',{},{field:'hTrunkId'});
   if(h.action==='forward'){
     const e=phoneError(h.fwd,'The handler forward number');
-    if(e)return{field:'hFwd',msg:e};
+    if(e)return{...e,field:'hFwd'};
   }
   if(handlerNeedsMsg(h)){
     // hangup text may be empty; every other handler message is required
     const e=msgError(h.msg,handlerMsgLabel(h),h.action!=='hangup');
-    if(e)return{field:h.msg.mode==='audio'?'hMsgFile':'hMsgText',msg:e};
+    if(e)return{...e,field:h.msg.mode==='audio'?'hMsgFile':'hMsgText'};
   }
   return null;
 }
 
+// Built-in checks first; the host's validate() runs only when they pass
+// (a warning still lets it run, and its error wins over the warning).
 function validateTree(){
+  const e=builtInTreeError();
+  if(e&&!e.warnOnly)return e;
+  return runHook(validateHook,[hookCtx()])||e;
+}
+function builtInTreeError(){
   const data=graph();
   const ids=Object.keys(data);
   const menus=ids.filter(id=>typeOf(id)==='dtmf');
-  if(!menus.length)return{msg:'Please configure IVR menu.',nodeId:FIX.entry};
+  if(!menus.length)return E('menuRequired',{},{nodeId:FIX.entry});
 
   // 1 — audio level: the product warns and still saves. Stop after the first
   // level so later menus are not also flagged.
   let audioWarn=null;
-  for(const id of menus){
+  if(ruleOn('audioFileMissing'))for(const id of menus){
     const s=store[id];
     if(s.menuMode==='audio'&&!s.menuFile){
-      audioWarn={msg:`IVR audio mode selected. Please select audio file in "${s.name}".`,nodeId:id,field:'menuFile',warnOnly:true};
+      audioWarn=E('audioFileMissing',{name:s.name},{nodeId:id,field:'menuFile',warnOnly:true});
       break;
     }
   }
@@ -1589,30 +2063,31 @@ function validateTree(){
   // 3 — root menu must carry a key when a menu exists
   const root=rootMenu();
   if(root&&!store[root].keyData.length)
-    return{msg:'Please configure at least one key on the main menu.',nodeId:root};
+    return E('rootMenuNoKey',{},{nodeId:root});
   // 4 — plan / licence checks belong here in the product; the POC has no licensing
   // 5 — profile name
   const name=getIvrName().trim();
-  if(!name)return{msg:'Please enter IVR config name.',field:'ivrName'};
+  if(!name&&ruleOn('ivrNameRequired'))return E('ivrNameRequired',{},{field:'ivrName'});
   // 6 — every Play IVR node must have at least one key
   for(const id of menus){
     if(!store[id].keyData.length)
-      return{msg:`"${store[id].name}" IVR menu can't be empty. Please configure menu.`,nodeId:id};
+      return E('menuEmpty',{name:store[id].name},{nodeId:id});
   }
   // 7 — nothing may float free. Incoming call does not have to be the parent;
   // any parentless flow node is a valid start.
-  const seen=new Set();
-  const walk=id=>{id=String(id);if(seen.has(id))return;seen.add(id);childrenOf(id).forEach(walk);};
-  ids.forEach(id=>{if(!parentOf(id)&&typeOf(id)!=='handler')walk(id);});
-  const orphan=ids.find(id=>!seen.has(id));
-  if(orphan)
-    return{msg:`"${store[orphan]?.name||'This node'}" is not connected to the menu tree. Wire it to a key or delete it.`,nodeId:orphan};
+  if(ruleOn('orphanNode')){
+    const seen=new Set();
+    const walk=id=>{id=String(id);if(seen.has(id))return;seen.add(id);childrenOf(id).forEach(walk);};
+    ids.forEach(id=>{if(!parentOf(id)&&typeOf(id)!=='handler')walk(id);});
+    const orphan=ids.find(id=>!seen.has(id));
+    if(orphan)return E('orphanNode',{name:store[orphan]?.name||'This node'},{nodeId:orphan});
+  }
   // 8 — every key needs an action
   for(const id of menus){
     const s=store[id];
     for(let i=0;i<s.keyData.length;i++){
       if(!targetOf(id,i))
-        return{msg:`Key "${s.keyData[i].key}" has no action. Select an IVR action.`,nodeId:id,keyIdx:i,field:'action'};
+        return E('keyNoAction',{key:s.keyData[i].key},{nodeId:id,keyIdx:i,field:'action'});
     }
   }
   // 9 — the action nodes themselves
@@ -1620,9 +2095,9 @@ function validateTree(){
     const type=typeOf(id),s=store[id];if(!s)continue;
     const fe=fieldsError(id);if(fe)return{...fe,nodeId:id};
     if(type==='message'&&!targetOf(id,0))
-      return{msg:'Connect this message to the next action.',nodeId:id};
+      return E('messageNotConnected',{name:s.name},{nodeId:id});
     if(NA_ENDS.includes(type)&&!parentOf(id))
-      return{msg:`"${s.name}" is not connected. Wire it from a Not answered port.`,nodeId:id};
+      return E('endNotConnected',{name:s.name},{nodeId:id});
     if(HAS_HANDLER.includes(type)){
       const e=naError(id);
       if(e)return e;
@@ -1630,93 +2105,132 @@ function validateTree(){
   }
   // 10 — IVR-level: invalid key, no key, the handler answering both, greeting
   const inv=msgError(ivrCfg.invalid,'Invalid Selection message',true);
-  if(inv)return{msg:inv,nodeId:store[root]?.invalidId,field:ivrCfg.invalid.mode==='audio'?'invalidFile':'invalidText'};
+  if(inv)return{...inv,nodeId:store[root]?.invalidId,field:ivrCfg.invalid.mode==='audio'?'invalidFile':'invalidText'};
   const nos=msgError(ivrCfg.noinput,'No Selection message',true);
-  if(nos)return{msg:nos,nodeId:store[root]?.noinputId,field:ivrCfg.noinput.mode==='audio'?'noinputFile':'noinputText'};
+  if(nos)return{...nos,nodeId:store[root]?.noinputId,field:ivrCfg.noinput.mode==='audio'?'noinputFile':'noinputText'};
   const he=handlerError(ivrCfg.handler);
-  if(he)return{msg:`${he.msg} (IVR fallback handler)`};
+  if(he)return{code:he.code,msg:t('inFallbackHandler',{msg:he.msg})};
   const g=store[FIX.entry].wel,ge=msgError(g,'Greeting',false);
-  if(ge)return{msg:ge,nodeId:FIX.entry,field:g.mode==='audio'?'welFile':'welText'};
+  if(ge)return{...ge,nodeId:FIX.entry,field:g.mode==='audio'?'welFile':'welText'};
   return audioWarn;
 }
 // One key's announcement, per the spec's menu dialog rules.
 function keyError(s,i){
   const d=s.keyData[i],n=(d.name||'').trim();
   if(s.menuMode==='text'){
-    if(!n)return{msg:'Please enter IVR menu message.',keyIdx:i};
-    if(!d.name.includes(d.key))
-      return{msg:`IVR menu key "${d.key}" is not present in your message. Please add it. ex:(Press ${d.key} for Support)`,keyIdx:i};
-    if(d.name.length>MAX_MSG)return{msg:"Value can't be more than 1000 chars.",keyIdx:i};
-    if(RX_MULTILAN.test(d.name))return{msg:'Invalid characters in menu message.',keyIdx:i};
+    if(!n)return E('keyMessageRequired',{key:d.key},{keyIdx:i});
+    if(ruleOn('keyDigitMissing')&&!d.name.includes(d.key))return E('keyDigitMissing',{key:d.key},{keyIdx:i});
+    if(d.name.length>MAX_MSG)return E('tooLong',{max:MAX_MSG},{keyIdx:i});
+    if(ruleOn('keyMessageChars')&&RX_MULTILAN.test(d.name))return E('keyMessageChars',{key:d.key},{keyIdx:i});
   } else {
-    if(!n)return{msg:'Please enter menu name.',keyIdx:i};
-    if(!RX_AUDIONAME.test(d.name))return{msg:'Invalid characters in menu name.',keyIdx:i};
+    if(!n)return E('keyNameRequired',{key:d.key},{keyIdx:i});
+    if(ruleOn('keyNameChars')&&!RX_AUDIONAME.test(d.name))return E('keyNameChars',{key:d.key},{keyIdx:i});
   }
   return null;
 }
 // The fields an action node carries in its own panel.
 function fieldsError(id){
-  const t=typeOf(id),s=store[id];
-  if(t==='agent'&&!s.agentId)return{msg:`Please select an agent in "${s.name}".`,field:'agentId'};
-  if(t==='queue'&&!s.queueId)return{msg:`Please select a queue in "${s.name}".`,field:'queueId'};
-  if(t==='siptrunk'&&!s.trunkId)return{msg:`Please select an Elastic SIP Trunk in "${s.name}".`,field:'trunkId'};
-  if(t==='forward'){const e=phoneError(s.fwd,'Forward number');if(e)return{msg:`${e} (in "${s.name}")`,field:'fwd'};}
-  if(t==='message'){
+  const ty=typeOf(id),s=store[id],name=s.name;
+  if(ty==='agent'&&!s.agentId)return E('agentRequired',{name},{field:'agentId'});
+  if(ty==='queue'&&!s.queueId)return E('queueRequired',{name},{field:'queueId'});
+  if(ty==='siptrunk'&&!s.trunkId)return E('trunkRequired',{name},{field:'trunkId'});
+  if(ty==='forward'){const e=phoneError(s.fwd,'Forward number');if(e)return{...inNode(e,name),field:'fwd'};}
+  if(ty==='message'){
     const e=msgError(s.wel,'Message',true);
-    if(e)return{msg:e,field:s.wel.mode==='audio'?'welFile':'welText'};
+    if(e)return{...e,field:s.wel.mode==='audio'?'welFile':'welText'};
   }
-  if(HAS_WELCOME.includes(t)){
+  if(HAS_WELCOME.includes(ty)){
     const e=msgError(s.wel,'Welcome message',false);
-    if(e)return{msg:`${e} (in "${s.name}")`,field:s.wel.mode==='audio'?'welFile':'welText'};
+    if(e)return{...inNode(e,name),field:s.wel.mode==='audio'?'welFile':'welText'};
   }
-  if(t==='voicemail'){
+  if(ty==='voicemail'){
     const e=msgError(s.msg,'Voicemail greeting',true);
-    if(e)return{msg:`${e} (in "${s.name}")`,field:s.msg.mode==='audio'?'hMsgFile':'hMsgText'};
+    if(e)return{...inNode(e,name),field:s.msg.mode==='audio'?'hMsgFile':'hMsgText'};
   }
-  if(t==='hangup'){
+  if(ty==='hangup'){
     const e=msgError(s.msg,'Hangup message',false);
-    if(e)return{msg:`${e} (in "${s.name}")`,field:s.msg.mode==='audio'?'hMsgFile':'hMsgText'};
+    if(e)return{...inNode(e,name),field:s.msg.mode==='audio'?'hMsgFile':'hMsgText'};
   }
   return null;
 }
 function naError(id){
-  const s=store[id],dest=targetOf(id,0),canvas=e=>({...e,canvasOnly:true});
+  const s=store[id],dest=targetOf(id,0),name=s.name,canvas={nodeId:id,canvasOnly:true};
   if(isHandlerTarget(id)){
     if(['agent','queue','siptrunk'].includes(typeOf(id))){
-      if(!dest)return canvas({msg:`Connect Not answered on "${s.name}" to Voicemail or Hangup.`,nodeId:id});
-      if(!NA_NESTED.includes(typeOf(dest)))
-        return canvas({msg:`After a not-answered agent, "${s.name}" can only go to Voicemail or Hangup.`,nodeId:id});
+      if(!dest)return E('naAgentNeedsEnd',{name},canvas);
+      if(!NA_NESTED.includes(typeOf(dest)))return E('naAgentOnlyEnd',{name},canvas);
     } else if(dest){
-      return canvas({msg:`"${s.name}" is already the not-answered action. Do not wire another step.`,nodeId:id});
+      return E('naAlreadyAction',{name},canvas);
     }
     return null;
   }
-  if(!dest)return canvas({msg:`Connect Not answered on "${s.name}" to a handler action.`,nodeId:id});
+  if(!dest)return E('naNotConnected',{name},canvas);
   const reject=naReject(id,dest);
-  if(reject)return canvas({msg:reject,nodeId:id});
+  if(reject)return{code:'naRejected',msg:reject,...canvas};
   return null;
 }
-// What the panel's Save checks: only what that panel can edit.
+// What the panel's Save checks: only what that panel can edit, then the host's validateNode().
 function validateNode(id){
-  const t=typeOf(id),s=store[id];
-  if(t==='dtmf'){
-    if(s.menuMode==='audio'&&!s.menuFile)return{msg:'IVR audio mode selected. Please select audio file.',field:'menuFile'};
+  return builtInNodeError(id)||runHook(validateNodeHook,[nodeView(id),hookCtx()]);
+}
+function builtInNodeError(id){
+  const ty=typeOf(id),s=store[id];
+  if(ty==='dtmf'){
+    if(ruleOn('audioFileMissing')&&s.menuMode==='audio'&&!s.menuFile)return E('audioFileMissing',{name:s.name},{field:'menuFile'});
     for(let i=0;i<s.keyData.length;i++){const e=keyError(s,i);if(e)return e;}
     for(let i=0;i<s.keyData.length;i++)
-      if(!targetOf(id,i))return{msg:`Key "${s.keyData[i].key}" has no action. Select an IVR action.`,keyIdx:i,field:'action'};
+      if(!targetOf(id,i))return E('keyNoAction',{key:s.keyData[i].key},{keyIdx:i,field:'action'});
     return null;
   }
-  if(t==='handler'){const e=handlerError(handlerOfNode(id));return e?{msg:e.msg,field:e.field}:null;}
-  if(t==='invalid'||t==='noinput'){
-    const m=ivrCfg[s.ref],e=msgError(m,META[t].title+' message',true);
-    return e?{msg:e,field:s.ref+(m.mode==='audio'?'File':'Text')}:null;
+  if(ty==='handler')return handlerError(handlerOfNode(id));
+  if(ty==='invalid'||ty==='noinput'){
+    const m=ivrCfg[s.ref],e=msgError(m,META[ty].title+' message',true);
+    return e?{...e,field:s.ref+(m.mode==='audio'?'File':'Text')}:null;
   }
-  if(t==='entry'){
+  if(ty==='entry'){
     const e=msgError(s.wel,'Greeting',false);
-    if(e)return{msg:e,field:s.wel.mode==='audio'?'welFile':'welText'};
+    if(e)return{...e,field:s.wel.mode==='audio'?'welFile':'welText'};
   }
-  if(t==='message'&&!targetOf(id,0))return{msg:'Connect this message to the next action.'};
+  if(ty==='message'&&!targetOf(id,0))return E('messageNotConnected',{name:s.name});
   return fieldsError(id);
+}
+
+/* ---- host validation hooks ---------------------------------------------- */
+// A copy of one node's data, so hooks can read but not change the flow.
+function nodeView(id){
+  id=String(id);if(!store[id])return null;
+  return Object.assign(JSON.parse(JSON.stringify(store[id])),{id,type:typeOf(id)});
+}
+function hookCtx(){
+  const nodes=Object.keys(graph()).map(nodeView).filter(Boolean);
+  return{
+    nodes,
+    node:id=>nodeView(id),
+    nodesOfType:type=>nodes.filter(n=>n.type===type),
+    parentOf:id=>{const p=parentOf(id);return p!=null?String(p):null;},
+    childrenOf:id=>childrenOf(id).map(String),
+    ivrName:getIvrName(),
+    limits:{maxKeys:MAX_KEYS,maxLevels:MAX_LEVELS,maxMessage:MAX_MSG,maxName:MAX_NAME,phoneMin:PHONE_MIN,phoneMax:PHONE_MAX},
+    toIvrData:()=>toIvrData()
+  };
+}
+// A hook returns null when fine, a message string, or {msg, nodeId?, field?, keyIdx?, warnOnly?}.
+function runHook(fn,args){
+  if(!fn)return null;
+  let r;
+  try{r=fn(...args);}catch(e){console.error('DrawflowIVR validation hook failed:',e);return null;}
+  if(!r)return null;
+  if(typeof r==='string')return{code:'custom',msg:r};
+  if(typeof r==='object'&&r.msg)return{code:'custom',...r,nodeId:r.nodeId!=null?String(r.nodeId):undefined};
+  return null;
+}
+// Shows a validation error. Returns false when the host's onValidationError
+// asked to skip the built-in highlighting.
+function reportError(err,source){
+  if(!errorHook){toast(err.msg,'err');return true;}
+  let r;
+  try{r=errorHook(err,{source});}catch(e){console.error('DrawflowIVR onValidationError failed:',e);}
+  return r!==false;
 }
 
 function markFieldError(err){
@@ -1731,11 +2245,13 @@ function markFieldError(err){
       el=document.querySelector(`#ivr-iBody [data-field="${err.field}"]`);
       host=el?.closest('.fieldwrap')||el?.closest('.grp')||el?.parentElement;
     }
-    if(el){el.classList.add('field-err');el.focus();}
+    if(el&&el.classList.contains('rpick-native'))el=el.nextElementSibling?.querySelector('.rpick-val')||el;
+    let tip=null;
     if(host){
-      const tip=document.createElement('div');tip.className='errtip';tip.textContent=err.msg;
+      tip=document.createElement('div');tip.className='errtip';tip.textContent=err.msg;tip.id='ivr-err'+(++a11ySeq);
       host.appendChild(tip);host.scrollIntoView({behavior:'smooth',block:'center'});
     }
+    if(el){el.classList.add('field-err');markInvalid(el,tip&&tip.id);el.focus();}
   },80);
 }
 
@@ -1744,9 +2260,9 @@ function saveIvr(){
   closeInsp();clearErrors();
   const err=validateTree();
   if(err&&!err.warnOnly){
-    toast(err.msg,'err');
+    if(!reportError(err,'save'))return;
     if(err.field==='ivrName'){
-      if(nameInput){nameInput.classList.add('has-error');nameInput.focus();}
+      if(nameInput){nameInput.classList.add('has-error');markInvalid(nameInput);nameInput.focus();}
       return;
     }
     if(err.nodeId){
@@ -1754,7 +2270,7 @@ function saveIvr(){
       const el=document.getElementById('node-'+err.nodeId);
       if(el)el.scrollIntoView({behavior:'smooth',block:'center'});
       if(err.canvasOnly){
-        el?.classList.add('has-error');
+        if(el){el.classList.add('has-error');markInvalid(el);el.focus();}
         return;
       }
       setTimeout(()=>{
@@ -1775,8 +2291,7 @@ function saveIvr(){
     document.getElementById('ivr-drawer').classList.add('open');
   }
   if(err&&err.warnOnly){
-    if(err.nodeId)document.getElementById('node-'+err.nodeId)?.classList.add('has-error');
-    toast(err.msg,'err');
+    if(reportError(err,'save')&&err.nodeId)document.getElementById('node-'+err.nodeId)?.classList.add('has-error');
   } else {
     toast('Saved successfully','ok');
   }
@@ -1876,7 +2391,10 @@ function toIvrData(){
    ========================================================================= */
 let toastT;
 function toast(msg,kind){
-  const t=document.getElementById('ivr-toast');t.textContent=msg;
+  const t=document.getElementById('ivr-toast');
+  t.setAttribute('aria-live',kind==='err'?'assertive':'polite');
+  // cleared first so a repeated message is announced again
+  t.textContent='';setTimeout(()=>{t.textContent=msg;},50);
   t.className='toast show'+(kind?(' '+kind):'');
   clearTimeout(toastT);toastT=setTimeout(()=>t.className='toast',3200);
 }
@@ -2037,8 +2555,27 @@ function loadSample(){
 /* =========================================================================
    IMPORT — rebuild the canvas from an ivrdata payload (the reverse of toIvrData)
    ========================================================================= */
-function openImport(){document.getElementById('ivr-impErr').textContent='';document.getElementById('ivr-impBack').classList.add('open');}
-function closeImport(){document.getElementById('ivr-impBack').classList.remove('open');}
+let impOpener=null;
+function openImport(){
+  const a=document.activeElement;impOpener=a&&a!==document.body?a:null;
+  document.getElementById('ivr-impErr').textContent='';document.getElementById('ivr-impBack').classList.add('open');
+  document.getElementById('ivr-impText').focus();
+}
+function closeImport(){
+  document.getElementById('ivr-impBack').classList.remove('open');
+  const b=impOpener;impOpener=null;
+  if(b&&b.isConnected)b.focus();
+}
+// The import dialog is modal: Tab stays inside it and Escape closes it.
+onInit(()=>document.getElementById('ivr-impBack').addEventListener('keydown',e=>{
+  if(e.key==='Escape'){e.preventDefault();closeImport();return;}
+  if(e.key!=='Tab')return;
+  const els=[...e.currentTarget.querySelectorAll(FOCUSABLE)].filter(el=>el.offsetParent!==null);
+  if(!els.length)return;
+  const first=els[0],last=els[els.length-1];
+  if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+  else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+}));
 function importFile(inp){
   const f=inp.files&&inp.files[0];if(!f)return;
   const r=new FileReader();
@@ -2171,31 +2708,69 @@ function importIvr(data){
 function getIvrName(){return nameInput?nameInput.value:ivrNameVal;}
 function setIvrName(v){ivrNameVal=v||'';if(nameInput){nameInput.value=ivrNameVal;nameInput.classList.remove('has-error');}}
 
-const PALETTE_HTML=`<div class="palette">
-  <p class="pt">IVR Flow</p>
-  <div class="drag" draggable="true" data-node="dtmf"><span class="dot" style="background:var(--zv-blue)"></span> DTMF Menu</div>
-  <p class="pt sec">Message</p>
-  <div class="drag" draggable="true" data-node="message"><span class="dot" style="background:var(--zv-gray-dark)"></span> Message</div>
-  <p class="pt sec">Call Routing</p>
-  <div class="drag" draggable="true" data-node="agent"><span class="dot" style="background:var(--zv-teal)"></span> Agent</div>
-  <div class="drag" draggable="true" data-node="queue"><span class="dot" style="background:var(--zv-teal)"></span> Queue</div>
-  <div class="drag" draggable="true" data-node="extension"><span class="dot" style="background:var(--zv-teal)"></span> Extension</div>
-  <div class="drag" draggable="true" data-node="forward"><span class="dot" style="background:var(--zv-teal)"></span> Forward Number</div>
-  <div class="drag" draggable="true" data-node="siptrunk"><span class="dot" style="background:var(--zv-teal)"></span> Elastic SIP Trunk</div>
-  <p class="pt sec">If not answered</p>
-  <div class="drag" draggable="true" data-node="voicemail"><span class="dot" style="background:var(--zv-orange)"></span> Voicemail</div>
-  <div class="drag" draggable="true" data-node="hangup"><span class="dot" style="background:var(--zv-orange)"></span> Hangup</div>
-  <p class="pt sec">Menu Navigation</p>
-  <div class="drag" draggable="true" data-node="gotoprev"><span class="dot" style="background:var(--zv-yellow)"></span> Go to Previous</div>
-  <div class="drag" draggable="true" data-node="gotomain"><span class="dot" style="background:var(--zv-yellow)"></span> Go to Main</div>
-  <div class="drag" draggable="true" data-node="repeat"><span class="dot" style="background:var(--zv-yellow)"></span> Repeat Menu</div>
-</div>`;
+/* Palette groups: [{section, color?, items:[{type, label?, color?, icon?, title?, nodeTitle?, hidden?, disabled?}]}].
+   type must be a META key; label and color default to the META title and color.
+   disabled is true or a reason string, shown as the tooltip and in the toast on click. */
+const DEFAULT_PALETTE=[
+  {section:'IVR Flow',items:[{type:'dtmf'}]},
+  {section:'Message',items:[{type:'message'}]},
+  {section:'Call Routing',items:[{type:'agent'},{type:'queue'},{type:'extension'},{type:'forward'},{type:'siptrunk'}]},
+  {section:'If not answered',items:[{type:'voicemail'},{type:'hangup'}]},
+  {section:'Menu Navigation',items:[{type:'gotoprev'},{type:'gotomain'},{type:'repeat'}]}
+];
+// fixed and internal nodes are created by the add-on, never from the palette
+const NOT_IN_PALETTE=['entry','invalid','noinput','handler'];
+let paletteEl=null;
+function paletteHtml(groups){
+  let first=true;
+  const body=(groups||[]).map(g=>{
+    const items=(g&&g.items||[]).filter(it=>{
+      if(!it||it.hidden)return false;
+      if(!META[it.type]||NOT_IN_PALETTE.includes(it.type)){console.warn('DrawflowIVR palette: unknown node type "'+(it&&it.type)+'" skipped.');return false;}
+      return true;
+    });
+    if(!items.length)return '';
+    const head=g.section?`<p class="pt${first?'':' sec'}">${escapeHtml(g.section)}</p>`:'';
+    first=false;
+    return head+items.map(it=>{
+      const m=META[it.type],color=escapeHtml(it.color||g.color||m.color);
+      const off=!!it.disabled,reason=typeof it.disabled==='string'?it.disabled:'Not available.';
+      const tip=off?reason:(it.title||'');
+      const mark=it.icon
+        ?`<i class="pic ${escapeHtml(it.icon)}" style="color:${color}" aria-hidden="true"></i>`
+        :`<span class="dot" style="background:${color}" aria-hidden="true"></span>`;
+      const attrs=(it.title?` data-tip="${escapeHtml(it.title)}"`:'')
+        +(it.nodeTitle?` data-node-title="${escapeHtml(String(it.nodeTitle).slice(0,MAX_NAME))}"`:'')
+        +(off?' data-locked="1"':'')
+        +(tip?` title="${escapeHtml(tip)}"`:'');
+      return `<div class="drag${off?' off':''}" role="button" tabindex="0" aria-disabled="${off}" draggable="true" data-node="${it.type}"${attrs}>${mark} ${escapeHtml(it.label||m.title)}</div>`;
+    }).join('');
+  }).join('');
+  return `<div class="palette" role="region" aria-label="Nodes. Press Enter on an item to add it to the canvas.">${body}</div>`;
+}
+function setLimits(l){
+  if(!l)return;
+  const int=(v,lo,hi,def)=>{const n=parseInt(v,10);return Number.isFinite(n)?Math.min(hi,Math.max(lo,n)):def;};
+  MAX_KEYS=int(l.maxKeys,1,POOL.length,MAX_KEYS);
+  MAX_LEVELS=int(l.maxLevels,1,50,MAX_LEVELS);
+  MAX_MSG=int(l.maxMessage,1,100000,MAX_MSG);
+  MAX_NAME=int(l.maxName,1,1000,MAX_NAME);
+  PHONE_MIN=int(l.phoneMin,1,30,PHONE_MIN);
+  PHONE_MAX=int(l.phoneMax,PHONE_MIN,30,Math.max(PHONE_MAX,PHONE_MIN));
+}
+function setPalette(groups){
+  if(!paletteEl)return;
+  paletteEl.innerHTML=paletteHtml(Array.isArray(groups)?groups:DEFAULT_PALETTE);
+  if(editor&&editor.precanvas)refreshPalette();
+}
 
-const HELP_HTML=`<button class="helpbtn" title="Tips" onclick="DrawflowIVR.h.toggleHelp(event)">?</button>
-<div class="helppop" id="ivr-helpPop">Wire Not answered to Voicemail, Hangup, or another Agent. After a not-answered agent, only Voicemail or Hangup can follow. Right-click a wire to remove it.</div>`;
+const KEYS_HELP='Keyboard: Tab moves through the nodes. Enter opens a node\u2019s settings, Shift+F10 its menu, and Delete removes it. With the canvas focused, the arrow keys pan and + and - zoom.';
+const HELP_HTML=`<button type="button" class="helpbtn" title="Tips" aria-label="Tips" aria-expanded="false" aria-controls="ivr-helpPop" onclick="DrawflowIVR.h.toggleHelp(event)">?</button>
+<div class="helppop" id="ivr-helpPop">Wire Not answered to Voicemail, Hangup, or another Agent, or pick it under When not answered in the node\u2019s settings. After a not-answered agent, only Voicemail or Hangup can follow. Right-click a wire to remove it.<br><br>${KEYS_HELP}</div>
+<p class="ivr-sr" id="ivr-cvHelp">${KEYS_HELP}</p>`;
 
-const INSP_HTML=`<aside class="insp" id="ivr-insp">
-  <div class="ih"><span id="ivr-iBadge" style="width:24px;height:24px;border-radius:6px;background:var(--zv-blue-lighter);color:var(--zv-accent);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600">#</span><b id="ivr-iTitle">Edit</b><button class="x" onclick="DrawflowIVR.h.requestClose()">&times;</button></div>
+const INSP_HTML=`<aside class="insp" id="ivr-insp" role="dialog" aria-modal="false" aria-labelledby="ivr-iTitle">
+  <div class="ih"><span id="ivr-iBadge" aria-hidden="true" style="width:24px;height:24px;border-radius:6px;background:var(--zv-blue-lighter);color:var(--ivr-accent-ink);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600">#</span><b id="ivr-iTitle">Edit</b><button type="button" class="x" aria-label="Close panel" onclick="DrawflowIVR.h.requestClose()">&times;</button></div>
   <div class="ic2" id="ivr-iBody"></div>
   <div class="ift" id="ivr-iFoot"></div>
 </aside>`;
@@ -2205,9 +2780,9 @@ const BODY_HTML=`<div class="drawer" id="ivr-drawer"><div class="dh"><span id="i
   <div class="mhdr"><h3 id="ivr-impTitle">Import ivrdata JSON</h3><button type="button" class="mx" onclick="DrawflowIVR.h.closeImport()" aria-label="Close">&times;</button></div>
   <div class="mbody">
     <p>Paste the payload that Save produces (with or without the outer <code>ivr</code> key), or choose a .json file. The canvas is rebuilt from it.</p>
-    <textarea id="ivr-impText" spellcheck="false" placeholder='{"ivr":{"name":"My IVR","0":{"menuType":"text","menus":[...]}}}'></textarea>
-    <div class="imperr" id="ivr-impErr"></div>
-    <input type="file" id="ivr-impFile" accept=".json,application/json" onchange="DrawflowIVR.h.importFile(this)">
+    <textarea id="ivr-impText" aria-label="ivrdata JSON" spellcheck="false" placeholder='{"ivr":{"name":"My IVR","0":{"menuType":"text","menus":[...]}}}'></textarea>
+    <div class="imperr" id="ivr-impErr" role="alert"></div>
+    <input type="file" id="ivr-impFile" aria-label="Choose a JSON file" accept=".json,application/json" onchange="DrawflowIVR.h.importFile(this)">
   </div>
   <div class="mfoot">
     <button onclick="document.getElementById('ivr-impText').value=JSON.stringify(DrawflowIVR.h.toIvrData(),null,2)">Fill from current canvas</button>
@@ -2216,7 +2791,7 @@ const BODY_HTML=`<div class="drawer" id="ivr-drawer"><div class="dh"><span id="i
     <button class="primary" onclick="DrawflowIVR.h.runImport()">Import</button>
   </div>
 </div></div>
-<div class="toast" id="ivr-toast"></div>`;
+<div class="toast" id="ivr-toast" role="status" aria-live="polite" aria-atomic="true"></div>`;
 
 // Back to a blank IVR: only Incoming call, default messages, no name. No prompt.
 function resetIvr(){
@@ -2303,6 +2878,18 @@ function resolveAgentNames(){
 
 /* opts:
      palette      element to fill with the draggable node list (optional)
+     paletteItems what the palette lists, grouped into sections (optional):
+                    [{ section:'Call Routing', color?, items:[{ type:'agent', label?, color?,
+                       icon?, title?, nodeTitle?, hidden?, disabled? }] }]
+                  type is a node type (dtmf, message, agent, queue, extension, forward,
+                  siptrunk, voicemail, hangup, gotoprev, gotomain, repeat). label and
+                  color default to the node's own; unknown types are skipped.
+                    icon       icon class shown instead of the dot, e.g. 'ti ti-headset'
+                    title      hover tooltip
+                    nodeTitle  starting name of the node when it is added (still editable)
+                    disabled   true or a reason string: greyed out, the reason is the
+                               tooltip and the message on click
+                  Change it later with setPalette(items)
      panelHost    element the edit panel overlays; defaults to the canvas parent
      nameInput    <input> holding the IVR name (optional; otherwise kept internally)
      onSave(data) called with the ivrdata payload when saveIvr() passes validation;
@@ -2335,6 +2922,25 @@ function resolveAgentNames(){
                   (select[data-field="agentId" | "queueId" | "hSubId" | "trunkId" | "hTrunkId"])
                   with any library. The selects must still fire "change". Return a
                   function to clean up; it runs before the next draw and on close.
+     limits       { maxKeys (1-12), maxLevels, maxMessage, maxName, phoneMin, phoneMax }
+                  defaults 12, 5, 1000, 100, 7, 15
+     messages     { code: 'text' | function(vars) } replaces built-in messages.
+                  {placeholders} are filled from vars, e.g. { tooLong: 'Max {max} characters.' }.
+                  DrawflowIVR.getMessages() lists every code and default text
+     rules        { code: false } switches off an optional check: audioFileMissing,
+                  keyDigitMissing, keyMessageChars, keyNameChars, textChars,
+                  ivrNameRequired, orphanNode, phoneIndian, phoneInvalid
+     validate(ctx)            extra checks on Save IVR, run after the built-in ones pass
+     validateNode(node, ctx)  extra checks when an edit panel is saved
+                  node is a copy of the node's data plus {id, type}. ctx has nodes,
+                  node(id), nodesOfType(type), parentOf(id), childrenOf(id), ivrName,
+                  limits, toIvrData(). Return null, a message, or
+                  {msg, nodeId?, field?, keyIdx?, warnOnly?}; field is the panel input's
+                  data-field (e.g. 'name', 'agentId', 'fwd', 'welText')
+     onValidationError(err, {source})
+                  shows errors instead of the built-in red message. source is 'save' or
+                  'panel'; err has code and msg. Return false to also skip the
+                  built-in node and field highlighting
      data         ivrdata payload to load right away */
 function init(ed,opts){
   if(editor)throw new Error('DrawflowIVR is already attached to an editor.');
@@ -2349,11 +2955,22 @@ function init(ed,opts){
   panelHook=typeof opts.onPanelRender==='function'?opts.onPanelRender:null;
   getAgentsHook=typeof opts.getAgents==='function'?opts.getAgents:null;
   dataSources=opts.dataSource||null;
+  setLimits(opts.limits);
+  msgOverrides=opts.messages&&typeof opts.messages==='object'?opts.messages:{};
+  rulesOff={};
+  Object.entries(opts.rules||{}).forEach(([k,v])=>{
+    if(!OPTIONAL_RULES.includes(k))console.warn('DrawflowIVR rules: "'+k+'" can\'t be switched off.');
+    else if(v===false)rulesOff[k]=true;
+  });
+  validateHook=typeof opts.validate==='function'?opts.validate:null;
+  validateNodeHook=typeof opts.validateNode==='function'?opts.validateNode:null;
+  errorHook=typeof opts.onValidationError==='function'?opts.onValidationError:null;
   nameInput=opts.nameInput||null;
-  if(nameInput)nameInput.addEventListener('input',()=>nameInput.classList.remove('has-error'));
+  if(nameInput)nameInput.addEventListener('input',()=>{nameInput.classList.remove('has-error');nameInput.removeAttribute('aria-invalid');});
 
   cv.classList.add('ivr-ui','drawflow-ivr');
   cv.insertAdjacentHTML('beforeend',HELP_HTML);
+  cv.setAttribute('role','region');cv.setAttribute('aria-label','IVR flow canvas');cv.setAttribute('aria-describedby','ivr-cvHelp');
   cv.addEventListener('drop',drop);
   cv.addEventListener('dragover',allowDrop);
 
@@ -2369,7 +2986,8 @@ function init(ed,opts){
 
   if(opts.palette){
     opts.palette.classList.add('ivr-ui');
-    opts.palette.innerHTML=PALETTE_HTML;
+    paletteEl=opts.palette;
+    setPalette(opts.paletteItems);
     opts.palette.addEventListener('click',paletteClick);
     opts.palette.addEventListener('dragstart',drag);
   }
@@ -2377,6 +2995,8 @@ function init(ed,opts){
   binds.forEach(fn=>fn());
   initFixed();
   refreshPalette();
+  attachTools(cv);
+  Minimap.attach(editor,cv);
   if(opts.data)importIvr(opts.data);
   return api;
 }
@@ -2391,15 +3011,19 @@ const api={
   loadSample,
   autoLayout,
   fitView,
+  // redraw the minimap and zoom labels, e.g. after the canvas was hidden
+  refreshMinimap:()=>Minimap.refresh(),
   openImport,
   closeInspector:closeInsp,
   getName:getIvrName,
   setName:setIvrName,
   setLookups,
   addAgents,
+  setPalette,
+  getMessages:()=>({...MESSAGES}),
   get editor(){return editor;},
   // targets of the inline handlers in the generated node and panel HTML
-  h:{addKeyFromInsp,cancelEdit,closeImport,closeKebab,dupNode,ftAddKey,importFile,openFixFromMenu,openInsp,
+  h:{addKeyFromInsp,cancelEdit,closeImport,closeKebab,dupNode,ftAddKey,importFile,kebabAct,openFixFromMenu,openInsp,setNext,
     removeKeyFromInsp,removeNode,requestClose,runImport,saveEdit,setField,setKeyAction,setKeyDigit,setKeyField,
     setMenuMode,setMenuFile,setName,showKebab,toggleBranch,toggleHelp,toggleKey,setWel,setNodeMsg,setFixMsg,
     setHN,setHNMsg,toIvrData}
